@@ -53,9 +53,10 @@ class BlobFilter {
         debugFrameIndex != null &&
         (debugFrameIndex == 0 ||
             debugFrameIndex == 370 ||
+            debugFrameIndex == 389 ||
             (debugFrameIndex >= 127 && debugFrameIndex <= 132)) &&
         blob.pixelCount >= minimumPixelCount &&
-        blob.centroidY >= 850;
+        (debugFrameIndex == 389 || blob.centroidY >= 850);
 
     void debugReject(String reason) {
       if (!shouldDebug) {

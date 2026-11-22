@@ -16,6 +16,8 @@ class ColorScanner {
     required int maxX,
     required int maxY,
     int? originalTotalPixels,
+    int originX = 0,
+    int originY = 0,
   }) {
     final startX = minX.clamp(0, image.width);
     final startY = minY.clamp(0, image.height);
@@ -26,20 +28,20 @@ class ColorScanner {
     final height = endY - startY;
 
     final mask = RoiColorMask(
-      originX: startX,
-      originY: startY,
+      originX: originX + startX,
+      originY: originY + startY,
       width: width,
       height: height,
     );
     final yellowMask = RoiColorMask(
-      originX: startX,
-      originY: startY,
+      originX: originX + startX,
+      originY: originY + startY,
       width: width,
       height: height,
     );
     final redMask = RoiColorMask(
-      originX: startX,
-      originY: startY,
+      originX: originX + startX,
+      originY: originY + startY,
       width: width,
       height: height,
     );

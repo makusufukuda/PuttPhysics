@@ -202,6 +202,40 @@ class ImageInspector {
         _translateBlobToGlobal(blob, offsetX: x1, offsetY: y1),
     ];
 
+    // FRAME389 BGRA YELLOW BLOB DIAGNOSTIC
+    if (debugFrameIndex == 389) {
+      const ballX = 503;
+      const ballY = 755;
+      var matches = 0;
+
+      for (final blob in yellowBlobs) {
+        final containsBallBounds =
+            blob.minX <= ballX &&
+            ballX <= blob.maxX &&
+            blob.minY <= ballY &&
+            ballY <= blob.maxY;
+
+        if (containsBallBounds) {
+          matches++;
+          debugPrint(
+            'FRAME389 YELLOW BLOB '
+            'containsBallBounds=true '
+            'pixels=${blob.pixelCount} '
+            'minX=${blob.minX} maxX=${blob.maxX} '
+            'minY=${blob.minY} maxY=${blob.maxY} '
+            'width=${blob.width} height=${blob.height} '
+            'centroidX=${blob.centroidX.toStringAsFixed(1)} '
+            'centroidY=${blob.centroidY.toStringAsFixed(1)}',
+          );
+        }
+      }
+
+      debugPrint(
+        'FRAME389 YELLOW BLOB SUMMARY '
+        'matches=$matches totalYellowBlobs=${yellowBlobs.length}',
+      );
+    }
+
     final (
       largestBlob,
       ballCandidates,
@@ -390,6 +424,40 @@ class ImageInspector {
       }
     }
 
+    // FRAME389 YELLOW BLOB DIAGNOSTIC
+    if (debugFrameIndex == 389) {
+      const ballX = 503;
+      const ballY = 755;
+      var matches = 0;
+
+      for (final blob in yellowBlobs) {
+        final containsBallBounds =
+            blob.minX <= ballX &&
+            ballX <= blob.maxX &&
+            blob.minY <= ballY &&
+            ballY <= blob.maxY;
+
+        if (containsBallBounds) {
+          matches++;
+          debugPrint(
+            'FRAME389 YELLOW BLOB '
+            'containsBallBounds=true '
+            'pixels=${blob.pixelCount} '
+            'minX=${blob.minX} maxX=${blob.maxX} '
+            'minY=${blob.minY} maxY=${blob.maxY} '
+            'width=${blob.width} height=${blob.height} '
+            'centroidX=${blob.centroidX.toStringAsFixed(1)} '
+            'centroidY=${blob.centroidY.toStringAsFixed(1)}',
+          );
+        }
+      }
+
+      debugPrint(
+        'FRAME389 YELLOW BLOB SUMMARY '
+        'matches=$matches totalYellowBlobs=${yellowBlobs.length}',
+      );
+    }
+
     final (
       largestBlob,
       ballCandidates,
@@ -449,8 +517,12 @@ class ImageInspector {
     );
 
     // 色別のBlobもボール候補として評価する。
-    ballCandidates.addAll(BlobFilter.filter(redBlobs));
-    ballCandidates.addAll(BlobFilter.filter(yellowBlobs));
+    ballCandidates.addAll(
+      BlobFilter.filter(redBlobs, debugFrameIndex: debugFrameIndex),
+    );
+    ballCandidates.addAll(
+      BlobFilter.filter(yellowBlobs, debugFrameIndex: debugFrameIndex),
+    );
 
     if ((debugFrameIndex == 370 || debugFrameIndex == 390)) {
       final redCandidates = BlobFilter.filter(

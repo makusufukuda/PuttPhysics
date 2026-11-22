@@ -990,6 +990,118 @@ class _CameraScreenState extends State<CameraScreen>
           throw StateError('Native video frame index is missing.');
         }
 
+        // FRAME389 HSV DIAGNOSTIC: read selected BGRA pixels only.
+        if (videoFrameIndex == 389 &&
+            frame.pixelFormat == 'BGRA8888' &&
+            frame.width != null &&
+            frame.height != null &&
+            frame.bytesPerRow != null) {
+          for (final point in <(int, int)>[
+            (503, 755),
+            (503, 725),
+            (503, 685),
+            (452, 906),
+          ]) {
+            final (x, y) = point;
+            if (x < 0 || y < 0 ||
+                x >= frame.width! || y >= frame.height!) {
+              continue;
+            }
+            final offset = y * frame.bytesPerRow! + x * 4;
+            final bytes = frame.imageBytes;
+            final blue = bytes[offset];
+            final green = bytes[offset + 1];
+            final red = bytes[offset + 2];
+            final hsv = ColorDetector.rgbToHsv(
+              red: red,
+              green: green,
+              blue: blue,
+            );
+            debugPrint(
+              'FRAME389 HSV DIAGNOSTIC '
+              'x=$x y=$y '
+              'RGB=($red,$green,$blue) '
+              'H=${hsv.hue.toStringAsFixed(1)} '
+              'S=${hsv.saturation.toStringAsFixed(3)} '
+              'V=${hsv.value.toStringAsFixed(3)} '
+              'yellow=${ColorDetector.isYellow(hsv)} '
+              'red=${ColorDetector.isRed(hsv)}',
+            );
+          }
+        }
+
+        // FRAME389 MASK DIAGNOSTIC: save original ROI and yellow mask.
+        if (videoFrameIndex == 389 &&
+            frame.pixelFormat == 'BGRA8888') {
+          final roi = FrameExtractor.decodeFrameRoi(
+            frame,
+            minX: 350,
+            minY: 600,
+            maxX: 650,
+            maxY: 1000,
+          );
+
+          if (roi != null) {
+            final yellowMask = img.Image(
+              width: roi.width,
+              height: roi.height,
+            );
+
+            var yellowCount = 0;
+
+            for (var y = 0; y < roi.height; y++) {
+              for (var x = 0; x < roi.width; x++) {
+                final pixel = roi.getPixel(x, y);
+                final red = pixel.r.toInt();
+                final green = pixel.g.toInt();
+                final blue = pixel.b.toInt();
+
+                final isTooDark =
+                    red < 64 && green < 64 && blue < 64;
+
+                final isYellow = !isTooDark &&
+                    ColorDetector.isYellow(
+                      ColorDetector.rgbToHsv(
+                        red: red,
+                        green: green,
+                        blue: blue,
+                      ),
+                    );
+
+                if (isYellow) yellowCount++;
+
+                yellowMask.setPixelRgb(
+                  x,
+                  y,
+                  isYellow ? 255 : 0,
+                  isYellow ? 255 : 0,
+                  isYellow ? 255 : 0,
+                );
+              }
+            }
+
+            final directory = Directory(
+              '${Directory.systemTemp.parent.path}/Documents',
+            );
+            await directory.create(recursive: true);
+
+            final originalPath =
+                '${directory.path}/puttphysics_frame389_original.png';
+            final maskPath =
+                '${directory.path}/puttphysics_frame389_yellow_mask.png';
+
+            await File(originalPath).writeAsBytes(img.encodePng(roi));
+            await File(maskPath).writeAsBytes(img.encodePng(yellowMask));
+
+            debugPrint(
+              'FRAME389 MASK DIAGNOSTIC '
+              'original=$originalPath '
+              'mask=$maskPath '
+              'yellowPixels=$yellowCount',
+            );
+          }
+        }
+
         final imageDecodeStopwatch = Stopwatch()..start();
         final decodedImage = _frameAnalysisCount == 0
             ? FrameExtractor.decodeFrame(frame)
@@ -1074,7 +1186,7 @@ class _CameraScreenState extends State<CameraScreen>
         final imageInfo = decodedImage != null
             ? ImageInspector.inspectDecoded(
                 decodedImage,
-                debugFrameIndex: DebugLog.verbose ? videoFrameIndex : null,
+                debugFrameIndex: (DebugLog.verbose || videoFrameIndex == 389) ? videoFrameIndex : null,
                 minX: roiX1,
                 minY: roiY1,
                 maxX: roiX2,
@@ -1082,7 +1194,7 @@ class _CameraScreenState extends State<CameraScreen>
               )
             : ImageInspector.inspectFrameRoi(
                 frame,
-                debugFrameIndex: DebugLog.verbose ? videoFrameIndex : null,
+                debugFrameIndex: (DebugLog.verbose || videoFrameIndex == 389) ? videoFrameIndex : null,
                 minX: roiX1,
                 minY: roiY1,
                 maxX: roiX2,
@@ -1264,7 +1376,7 @@ class _CameraScreenState extends State<CameraScreen>
         );
 
         if ((videoFrameIndex >= 245 && videoFrameIndex <= 255) ||
-            (videoFrameIndex >= 370 && videoFrameIndex <= 380)) {
+            (videoFrameIndex >= 370 && videoFrameIndex <= 394)) {
           final previousBall = _trackingSession.length > 0
               ? _trackingSession.balls.last
               : null;
