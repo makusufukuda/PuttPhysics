@@ -44,6 +44,47 @@ class _CameraScreenState extends State<CameraScreen>
     'com.chainaflower.puttphysics/frame_extractor',
   );
 
+  // 計測終了画面の表示文言
+  static const String _sessionEndLabel = '計測終了';
+  static const String _sessionEndTitle = '計測を終了しますか？';
+  static const String _sessionEndMessage = '終了すると、設定した4つのマーカー座標がリセットされます。';
+  static const String _sessionCancelLabel = 'キャンセル';
+
+  bool _isSessionEndDialogOpen = false;
+
+  Future<void> _confirmSessionEnd() async {
+    if (_isRecording || _isAnalyzingVideo || _isSessionEndDialogOpen) {
+      return;
+    }
+
+    _isSessionEndDialogOpen = true;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(_sessionEndTitle),
+        content: const Text(_sessionEndMessage),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(_sessionCancelLabel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(_sessionEndLabel),
+          ),
+        ],
+      ),
+    );
+
+    _isSessionEndDialogOpen = false;
+
+    if (confirmed == true && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   Future<void> _testNativeFrameChannel() async {
     try {
       final result = await _nativeFrameChannel.invokeMethod<Object?>('ping');
@@ -495,6 +536,7 @@ class _CameraScreenState extends State<CameraScreen>
       setState(() {
         _recordedVideoPath = originalPath;
         _selectedVideoName = originalName ?? video.name;
+        _confirmedBallPosition = null;
         _analysisResultMessage = null;
         _putterTrackingReport = null;
       });
@@ -1003,8 +1045,7 @@ class _CameraScreenState extends State<CameraScreen>
             (452, 906),
           ]) {
             final (x, y) = point;
-            if (x < 0 || y < 0 ||
-                x >= frame.width! || y >= frame.height!) {
+            if (x < 0 || y < 0 || x >= frame.width! || y >= frame.height!) {
               continue;
             }
             final offset = y * frame.bytesPerRow! + x * 4;
@@ -1031,8 +1072,7 @@ class _CameraScreenState extends State<CameraScreen>
         }
 
         // FRAME389 MASK DIAGNOSTIC: save original ROI and yellow mask.
-        if (videoFrameIndex == 389 &&
-            frame.pixelFormat == 'BGRA8888') {
+        if (videoFrameIndex == 389 && frame.pixelFormat == 'BGRA8888') {
           final roi = FrameExtractor.decodeFrameRoi(
             frame,
             minX: 350,
@@ -1042,10 +1082,7 @@ class _CameraScreenState extends State<CameraScreen>
           );
 
           if (roi != null) {
-            final yellowMask = img.Image(
-              width: roi.width,
-              height: roi.height,
-            );
+            final yellowMask = img.Image(width: roi.width, height: roi.height);
 
             var yellowCount = 0;
 
@@ -1056,10 +1093,10 @@ class _CameraScreenState extends State<CameraScreen>
                 final green = pixel.g.toInt();
                 final blue = pixel.b.toInt();
 
-                final isTooDark =
-                    red < 64 && green < 64 && blue < 64;
+                final isTooDark = red < 64 && green < 64 && blue < 64;
 
-                final isYellow = !isTooDark &&
+                final isYellow =
+                    !isTooDark &&
                     ColorDetector.isYellow(
                       ColorDetector.rgbToHsv(
                         red: red,
@@ -1186,7 +1223,9 @@ class _CameraScreenState extends State<CameraScreen>
         final imageInfo = decodedImage != null
             ? ImageInspector.inspectDecoded(
                 decodedImage,
-                debugFrameIndex: (DebugLog.verbose || videoFrameIndex == 389) ? videoFrameIndex : null,
+                debugFrameIndex: (DebugLog.verbose || videoFrameIndex == 389)
+                    ? videoFrameIndex
+                    : null,
                 minX: roiX1,
                 minY: roiY1,
                 maxX: roiX2,
@@ -1194,7 +1233,9 @@ class _CameraScreenState extends State<CameraScreen>
               )
             : ImageInspector.inspectFrameRoi(
                 frame,
-                debugFrameIndex: (DebugLog.verbose || videoFrameIndex == 389) ? videoFrameIndex : null,
+                debugFrameIndex: (DebugLog.verbose || videoFrameIndex == 389)
+                    ? videoFrameIndex
+                    : null,
                 minX: roiX1,
                 minY: roiY1,
                 maxX: roiX2,
@@ -1294,8 +1335,10 @@ class _CameraScreenState extends State<CameraScreen>
 
         if (!_ballTracker.movementStarted) {
           final putterBufferStopwatch = Stopwatch()..start();
-          final putterMinY =
-              (ballPosition.dy - 200).floor().clamp(0, frameHeight);
+          final putterMinY = (ballPosition.dy - 200).floor().clamp(
+            0,
+            frameHeight,
+          );
 
           final putterImage = FrameExtractor.decodeFrameRoi(
             frame,
@@ -1767,71 +1810,92 @@ class _CameraScreenState extends State<CameraScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('カメラ確認')),
-      body: Column(
-        children: [
-          if (_analysisResultMessage != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_analysisResultMessage!, textAlign: TextAlign.center),
-            ),
-          if (_putterTrackingReport != null)
-            SizedBox(
-              height: 180,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(12),
-                child: SelectableText(_putterTrackingReport!),
-              ),
-            ),
-          if (_videoPlayerController == null)
-            ElevatedButton.icon(
-              onPressed: _captureInitialSetupImage,
-              icon: const Icon(Icons.tune),
-              label: const Text("初期設定"),
-            ),
-          ElevatedButton.icon(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          _confirmSessionEnd();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leadingWidth: 100,
+          leading: TextButton(
             onPressed: (_isRecording || _isAnalyzingVideo)
                 ? null
-                : _selectVideo,
-            icon: const Icon(Icons.video_library),
-            label: const Text("動画を選択"),
+                : _confirmSessionEnd,
+            child: const Text(_sessionEndLabel),
           ),
-          if (_selectedVideoName != null)
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(
-                '選択中の動画: $_selectedVideoName',
-                textAlign: TextAlign.center,
+          title: const Text('カメラ確認'),
+        ),
+        body: Column(
+          children: [
+            if (_analysisResultMessage != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  _analysisResultMessage!,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            if (_putterTrackingReport != null)
+              SizedBox(
+                height: 180,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(12),
+                  child: SelectableText(_putterTrackingReport!),
+                ),
+              ),
+            if (_videoPlayerController == null)
+              ElevatedButton.icon(
+                onPressed: _captureInitialSetupImage,
+                icon: const Icon(Icons.tune),
+                label: const Text("初期設定"),
+              ),
+            ElevatedButton.icon(
+              onPressed: (_isRecording || _isAnalyzingVideo)
+                  ? null
+                  : _selectVideo,
+              icon: const Icon(Icons.video_library),
+              label: const Text("動画を選択"),
+            ),
+            if (_selectedVideoName != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  '選択中の動画: $_selectedVideoName',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            Expanded(
+              child: VideoPlayerView(
+                cameraController: _cameraController,
+                initializeCameraFuture: _initializeCameraFuture,
+                errorMessage: _errorMessage,
+                videoController: _videoPlayerController,
+                videoFps: _videoFps,
+                onPreviousFrame: () {
+                  _seekOneFrame(forward: false);
+                },
+                onNextFrame: () {
+                  _seekOneFrame(forward: true);
+                },
+                onCaptureFrame: () {
+                  _captureCurrentFrame();
+                },
+                onAnalyzeVideo: () {
+                  _analyzeRecordedVideoFrames();
+                },
+                isAnalyzingVideo: _isAnalyzingVideo,
               ),
             ),
-          Expanded(
-            child: VideoPlayerView(
-              cameraController: _cameraController,
-              initializeCameraFuture: _initializeCameraFuture,
-              errorMessage: _errorMessage,
-              videoController: _videoPlayerController,
-              videoFps: _videoFps,
-              onPreviousFrame: () {
-                _seekOneFrame(forward: false);
-              },
-              onNextFrame: () {
-                _seekOneFrame(forward: true);
-              },
-              onCaptureFrame: () {
-                _captureCurrentFrame();
-              },
-              onAnalyzeVideo: () {
-                _analyzeRecordedVideoFrames();
-              },
-              isAnalyzingVideo: _isAnalyzingVideo,
-            ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _handleMainButton,
-        child: Icon(_mainButtonIcon()),
+          ],
+        ),
+        floatingActionButton: FloatingActionButton(
+          onPressed: _handleMainButton,
+          child: Icon(_mainButtonIcon()),
+        ),
       ),
     );
   }

@@ -151,6 +151,25 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
 
   // マーカー確定後にボール位置の設定へ進む。
   bool _areMarkersConfirmed = false;
+  bool _useSavedMarkers = true;
+
+  bool get _hasSavedMarkers {
+    final saved = widget.confirmedMarkerPositions;
+    if (saved == null) return false;
+
+    return const ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'].every((
+      key,
+    ) {
+      final point = saved[key];
+      return point != null &&
+          point.dx.isFinite &&
+          point.dy.isFinite &&
+          point.dx >= 0 &&
+          point.dy >= 0 &&
+          point.dx < widget.imageWidth &&
+          point.dy < widget.imageHeight;
+    });
+  }
 
   // User-confirmed marker positions, stored in original image coordinates.
   late final Map<String, Offset> _editableMarkerPositions;
@@ -175,8 +194,7 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
     _editableMarkerPositions = {
       for (final marker in widget.markers)
         marker.position: Offset(marker.centerX, marker.centerY),
-      if (widget.confirmedMarkerPositions != null)
-        ...widget.confirmedMarkerPositions!,
+      if (_hasSavedMarkers) ...widget.confirmedMarkerPositions!,
     };
   }
 
@@ -191,7 +209,7 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
     return '$minutes:$seconds.$milliseconds';
   }
 
-// ignore: unused_element
+  // ignore: unused_element
   String _formatPercent(double ratio) {
     return '${(ratio * 100).toStringAsFixed(3)}%';
   }
@@ -373,7 +391,7 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
     }
   }
 
-// ignore: unused_element
+  // ignore: unused_element
   void _inspectTappedPixel(Offset localPosition, Size displaySize) {
     final x = (localPosition.dx / displaySize.width * widget.imageWidth)
         .floor()
@@ -583,14 +601,17 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
                                 style: const TextStyle(fontSize: 11),
                               ),
                               selected: _selectedMarkerPosition == entry.$1,
-                              onSelected: (_) {
-                                setState(() {
-                                  _selectedMarkerPosition =
-                                      _selectedMarkerPosition == entry.$1
-                                      ? null
-                                      : entry.$1;
-                                });
-                              },
+                              onSelected: _areMarkersConfirmed
+                                  ? null
+                                  : (_) {
+                                      setState(() {
+                                        _useSavedMarkers = false;
+                                        _selectedMarkerPosition =
+                                            _selectedMarkerPosition == entry.$1
+                                            ? null
+                                            : entry.$1;
+                                      });
+                                    },
                             ),
                           ),
                         ),
@@ -614,6 +635,27 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
           },
           child: const Text('閉じる'),
         ),
+        if (_hasSavedMarkers && _useSavedMarkers && !_areMarkersConfirmed)
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _useSavedMarkers = false;
+                _selectedMarkerPosition = null;
+                _tappedImagePosition = null;
+                _editableMarkerPositions
+                  ..clear()
+                  ..addEntries(
+                    widget.markers.map(
+                      (marker) => MapEntry(
+                        marker.position,
+                        Offset(marker.centerX, marker.centerY),
+                      ),
+                    ),
+                  );
+              });
+            },
+            child: const Text('新しくマーカーを設定'),
+          ),
         FilledButton(
           onPressed:
               !_areMarkersConfirmed && _editableMarkerPositions.length == 4
@@ -665,7 +707,13 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
                   });
                 }
               : null,
-          child: Text(_areMarkersConfirmed ? 'マーカー確定済み' : 'マーカー位置を確定'),
+          child: Text(
+            _areMarkersConfirmed
+                ? 'マーカー確定済み'
+                : _hasSavedMarkers && _useSavedMarkers
+                ? '前回のマーカー設定を使用'
+                : 'マーカー位置を確定',
+          ),
         ),
         if (_areMarkersConfirmed)
           FilledButton(
