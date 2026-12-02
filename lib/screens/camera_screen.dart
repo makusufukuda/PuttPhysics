@@ -28,6 +28,8 @@ import '../services/marker_detector.dart';
 import '../services/marker_calibration.dart';
 import '../services/perspective_calibration.dart';
 import '../services/real_speed_calculator.dart';
+import '../models/ball_type.dart';
+import 'ball_type_dialog.dart';
 import 'frame_preview_dialog.dart';
 import 'video_player_view.dart';
 
@@ -136,6 +138,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   // User-confirmed initial ball position in image coordinates.
   Offset? _confirmedBallPosition;
+  BallType? _confirmedBallType;
 
   final BallTracker _ballTracker = BallTracker();
   final TrackingSession _trackingSession = TrackingSession();
@@ -404,6 +407,25 @@ class _CameraScreenState extends State<CameraScreen>
       _showMessage("カメラの準備ができていません。");
       return;
     }
+    if (!mounted || _isAnalyzingVideo) return;
+
+    final selectedBallType = await BallTypeDialog.select(context);
+
+    if (!mounted || selectedBallType == null) return;
+
+    debugPrint('BALL TYPE SELECTED type=${selectedBallType.name}');
+
+    if (selectedBallType == BallType.white) {
+      _showMessage('白ボールの初期設定機能は現在実装中です。');
+      return;
+    }
+
+    if (_cameraController != camera ||
+        !camera.value.isInitialized ||
+        _isRecording) {
+      return;
+    }
+
     try {
       final photo = await camera.takePicture();
       final bytes = await photo.readAsBytes();
@@ -415,7 +437,13 @@ class _CameraScreenState extends State<CameraScreen>
       final markers = MarkerDetector.detect(bytes);
       debugPrint("INITIAL SETUP MARKERS count=${markers.length}");
       if (imageInfo == null || !mounted) return;
-      await _showInitialSetupDialog(bytes, Duration.zero, imageInfo, markers);
+      await _showInitialSetupDialog(
+        bytes,
+        Duration.zero,
+        imageInfo,
+        markers,
+        ballType: selectedBallType,
+      );
       _showMessage("初期設定用の画像を取得しました。");
     } catch (error) {
       _showMessage("初期設定用の画像取得に失敗しました。\n$error");
@@ -537,6 +565,7 @@ class _CameraScreenState extends State<CameraScreen>
         _recordedVideoPath = originalPath;
         _selectedVideoName = originalName ?? video.name;
         _confirmedBallPosition = null;
+        _confirmedBallType = null;
         _analysisResultMessage = null;
         _putterTrackingReport = null;
       });
@@ -640,6 +669,19 @@ class _CameraScreenState extends State<CameraScreen>
     }
 
     await videoController.pause();
+
+    if (!mounted || _isAnalyzingVideo) return;
+
+    final selectedBallType = await BallTypeDialog.select(context);
+
+    if (!mounted || selectedBallType == null) return;
+
+    debugPrint('BALL TYPE SELECTED type=${selectedBallType.name}');
+
+    if (selectedBallType == BallType.white) {
+      _showMessage('白ボールの初期設定機能は現在実装中です。');
+      return;
+    }
 
     final position = videoController.value.position;
 
@@ -762,6 +804,7 @@ class _CameraScreenState extends State<CameraScreen>
         actualPosition,
         imageInfo,
         markers,
+        ballType: selectedBallType,
       );
     } catch (error) {
       _showMessage('フレーム画像の取得中にエラーが発生しました。\n$error');
@@ -772,8 +815,9 @@ class _CameraScreenState extends State<CameraScreen>
     Uint8List imageBytes,
     Duration actualPosition,
     ImageInfoResult imageInfo,
-    List<MarkerCandidate> markers,
-  ) async {
+    List<MarkerCandidate> markers, {
+    required BallType ballType,
+  }) async {
     final largestBlob = imageInfo.largestBlob;
 
     final savedMarkers = _confirmedMarkerPositions;
@@ -871,6 +915,9 @@ class _CameraScreenState extends State<CameraScreen>
       final confirmedMarkers = confirmedSetup.markerPositions;
       _confirmedMarkerPositions = Map<String, Offset>.from(confirmedMarkers);
       _confirmedBallPosition = confirmedSetup.ballPosition;
+      _confirmedBallType = ballType;
+
+      debugPrint('BALL TYPE CONFIRMED type=${ballType.name}');
 
       if (_confirmedBallPosition != null) {
         final image = img.decodeImage(imageBytes);
@@ -1473,6 +1520,26 @@ class _CameraScreenState extends State<CameraScreen>
             );
           }
 
+          final ballDistances = PutterBufferAnalyzer.matchBallPositions(
+            putters: bufferedSession.putters,
+            balls: [..._trackingSession.balls, ?trackedBall],
+          );
+
+          debugPrint(
+            'PUTTER BALL DISTANCE SUMMARY '
+            'triggerFrame=$videoFrameIndex '
+            'matched=${ballDistances.length}',
+          );
+
+          for (final sample in ballDistances) {
+            debugPrint(
+              'PUTTER BALL DISTANCE '
+              'frame=${sample.frameIndex} '
+              'ptsUs=${sample.timestamp.inMicroseconds} '
+              'distance=${sample.centerDistancePixels.toStringAsFixed(3)}px',
+            );
+          }
+
           final movementStartFrame =
               _ballTracker.movementStartFrame ?? videoFrameIndex;
 
@@ -1867,6 +1934,11 @@ class _CameraScreenState extends State<CameraScreen>
                   '選択中の動画: $_selectedVideoName',
                   textAlign: TextAlign.center,
                 ),
+              ),
+            if (_confirmedBallType != null)
+              Padding(
+                padding: const EdgeInsets.all(4),
+                child: Text('設定済みボール: ${_confirmedBallType!.label}'),
               ),
             Expanded(
               child: VideoPlayerView(
