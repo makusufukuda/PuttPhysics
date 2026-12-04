@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 
+import '../models/ball_type.dart';
+import '../services/white_ball_initializer.dart';
 import '../services/blob_analyzer.dart';
 import '../services/color_detector.dart';
 import '../services/color_scanner.dart';
@@ -43,10 +45,12 @@ class FrameSetupResult {
   const FrameSetupResult({
     required this.markerPositions,
     required this.ballPosition,
+    this.ballRadius,
   });
 
   final Map<String, Offset> markerPositions;
   final Offset? ballPosition;
+  final double? ballRadius;
 }
 
 class FramePreviewDialog extends StatefulWidget {
@@ -88,8 +92,10 @@ class FramePreviewDialog extends StatefulWidget {
     required this.ballCandidates,
     required this.markers,
     this.confirmedMarkerPositions,
+    this.ballType = BallType.redYellow,
   });
 
+  final BallType ballType;
   final Uint8List imageBytes;
   final Duration position;
 
@@ -144,7 +150,20 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
   Offset? _tappedImagePosition;
 
   // Ball center confirmed by the user, in original image coordinates.
+  final TransformationController _imageTransformController =
+      TransformationController();
+
   Offset? _editableBallPosition;
+  WhiteBallInitialResult? _whiteBallResult;
+  String? _whiteBallError;
+
+  bool get _isWhiteBall => widget.ballType == BallType.white;
+
+  @override
+  void dispose() {
+    _imageTransformController.dispose();
+    super.dispose();
+  }
 
   // True only after the user confirms the ball center.
   bool _isBallPositionConfirmed = false;
@@ -183,7 +202,8 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
 
     // Automatic detection is only a starting point.
     // The user must confirm the ball position separately.
-    if (widget.bestCandidateCenterX != null &&
+    if (!_isWhiteBall &&
+        widget.bestCandidateCenterX != null &&
         widget.bestCandidateCenterY != null) {
       _editableBallPosition = Offset(
         widget.bestCandidateCenterX!,
@@ -215,6 +235,8 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
   }
 
   Future<void> _handleImageTap(Offset localPosition, Size displaySize) async {
+    if (_isWhiteBall && _isBallPositionConfirmed) return;
+
     if (_selectedMarkerPosition == null) {
       if (!_areMarkersConfirmed) return;
 
@@ -225,6 +247,8 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
 
       setState(() {
         _editableBallPosition = Offset(x, y);
+        _whiteBallResult = null;
+        _whiteBallError = null;
         _isBallPositionConfirmed = false;
         _tappedImagePosition = Offset(x, y);
       });
@@ -273,6 +297,20 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
     );
   }
 
+  void _unlockWhiteBallPosition() {
+    if (!_isWhiteBall || !_isBallPositionConfirmed) return;
+
+    setState(() {
+      _whiteBallResult = null;
+      _whiteBallError = null;
+      _isBallPositionConfirmed = false;
+      _selectedMarkerPosition = null;
+      _tappedImagePosition = _editableBallPosition;
+    });
+
+    debugPrint('WHITE BALL POSITION UNLOCKED');
+  }
+
   Future<void> _confirmBallPosition() async {
     final initialPosition =
         _editableBallPosition ??
@@ -292,6 +330,44 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
         );
 
     if (!mounted || confirmedPosition == null) return;
+
+    if (_isWhiteBall) {
+      final image = img.decodeImage(widget.imageBytes);
+
+      final result = image == null
+          ? null
+          : WhiteBallInitializer.detect(
+              image: image,
+              approximateX: confirmedPosition.dx,
+              approximateY: confirmedPosition.dy,
+            );
+
+      setState(() {
+        _whiteBallResult = result;
+        _whiteBallError = result == null ? '円の検出に失敗しました。中心位置を再調整してください。' : null;
+        _editableBallPosition = result == null
+            ? confirmedPosition
+            : Offset(result.centerX, result.centerY);
+        _isBallPositionConfirmed = result != null;
+        _selectedMarkerPosition = null;
+        _tappedImagePosition = null;
+      });
+
+      if (result == null) {
+        debugPrint('WHITE BALL INITIAL FIT FAILED');
+      } else {
+        debugPrint(
+          'WHITE BALL INITIAL FIT '
+          'x=${result.centerX.toStringAsFixed(3)} '
+          'y=${result.centerY.toStringAsFixed(3)} '
+          'radius=${result.radius.toStringAsFixed(3)} '
+          'boundary=${result.boundaryPoints} '
+          'accepted=${result.acceptedPoints} '
+          'medianError=${result.medianError.toStringAsFixed(3)}',
+        );
+      }
+      return;
+    }
 
     setState(() {
       _editableBallPosition = confirmedPosition;
@@ -498,6 +574,7 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
             // has enough room for accurate marker tapping.
             Flexible(
               child: InteractiveViewer(
+                transformationController: _imageTransformController,
                 minScale: 0.5,
                 maxScale: 5,
                 child: AspectRatio(
@@ -511,7 +588,7 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
 
                       return GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTapDown: (details) {
+                        onTapUp: (details) {
                           _handleImageTap(details.localPosition, displaySize);
                         },
                         child: Stack(
@@ -522,7 +599,9 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
                               fit: BoxFit.fill,
                               gaplessPlayback: true,
                             ),
-                            if (_areMarkersConfirmed && hasLargestBlob)
+                            if (!_isWhiteBall &&
+                                _areMarkersConfirmed &&
+                                hasLargestBlob)
                               CustomPaint(
                                 painter: _BlobOverlayPainter(
                                   sourceWidth: widget.imageWidth,
@@ -536,7 +615,9 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
                                 ),
                               ),
 
-                            if (_areMarkersConfirmed && hasBestCandidate)
+                            if (!_isWhiteBall &&
+                                _areMarkersConfirmed &&
+                                hasBestCandidate)
                               CustomPaint(
                                 painter: _BallCandidatePainter(
                                   sourceWidth: widget.imageWidth,
@@ -545,6 +626,16 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
                                   centerY: widget.bestCandidateCenterY!,
                                   radius: widget.bestCandidateRadius!,
                                   confidence: widget.bestCandidateConfidence!,
+                                ),
+                              ),
+                            if (_isWhiteBall && _whiteBallResult != null)
+                              CustomPaint(
+                                painter: _WhiteBallFitPainter(
+                                  sourceWidth: widget.imageWidth,
+                                  sourceHeight: widget.imageHeight,
+                                  result: _whiteBallResult!,
+                                  transformController:
+                                      _imageTransformController,
                                 ),
                               ),
                             if (_editableMarkerPositions.isNotEmpty)
@@ -621,10 +712,38 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: _areMarkersConfirmed ? _confirmBallPosition : null,
-              icon: const Icon(Icons.adjust),
-              label: const Text('ボール位置を確認'),
+              onPressed:
+                  _areMarkersConfirmed &&
+                      (!_isWhiteBall || _editableBallPosition != null)
+                  ? (_isWhiteBall && _isBallPositionConfirmed
+                        ? _unlockWhiteBallPosition
+                        : _confirmBallPosition)
+                  : null,
+              icon: Icon(
+                _isWhiteBall && _isBallPositionConfirmed
+                    ? Icons.refresh
+                    : Icons.adjust,
+              ),
+              label: Text(
+                _isWhiteBall
+                    ? (_isBallPositionConfirmed ? 'ボール位置を再調整' : '白ボールの円を検出')
+                    : 'ボール位置を確認',
+              ),
             ),
+            if (_isWhiteBall && _areMarkersConfirmed)
+              Text(
+                _whiteBallError ??
+                    (_whiteBallResult == null
+                        ? '白ボールの中心付近をタップしてください。'
+                        : '中心: ${_whiteBallResult!.centerX.toStringAsFixed(2)}, '
+                              '${_whiteBallResult!.centerY.toStringAsFixed(2)} px\n'
+                              '半径: ${_whiteBallResult!.radius.toStringAsFixed(2)} px '
+                              '誤差: ${_whiteBallResult!.medianError.toStringAsFixed(2)} px'),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _whiteBallError == null ? null : Colors.red,
+                ),
+              ),
           ],
         ),
       ),
@@ -664,6 +783,14 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
                     _areMarkersConfirmed = true;
                     _selectedMarkerPosition = null;
                     _tappedImagePosition = null;
+
+                    if (_isWhiteBall) {
+                      _editableBallPosition = null;
+                      _whiteBallResult = null;
+                      _whiteBallError = null;
+                      _isBallPositionConfirmed = false;
+                      return;
+                    }
 
                     final candidates = widget.ballCandidates
                         .where(
@@ -725,6 +852,7 @@ class _FramePreviewDialogState extends State<FramePreviewDialog> {
                           _editableMarkerPositions,
                         ),
                         ballPosition: _editableBallPosition,
+                        ballRadius: _whiteBallResult?.radius,
                       ),
                     );
                   }
@@ -1087,5 +1215,64 @@ class _TapPositionPainter extends CustomPainter {
     return sourceWidth != oldDelegate.sourceWidth ||
         sourceHeight != oldDelegate.sourceHeight ||
         position != oldDelegate.position;
+  }
+}
+
+class _WhiteBallFitPainter extends CustomPainter {
+  _WhiteBallFitPainter({
+    required this.sourceWidth,
+    required this.sourceHeight,
+    required this.result,
+    required this.transformController,
+  }) : super(repaint: transformController);
+
+  final int sourceWidth;
+  final int sourceHeight;
+  final WhiteBallInitialResult result;
+  final TransformationController transformController;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scaleX = size.width / sourceWidth;
+    final scaleY = size.height / sourceHeight;
+
+    final center = Offset(result.centerX * scaleX, result.centerY * scaleY);
+
+    final zoom = transformController.value.getMaxScaleOnAxis();
+    final halfCross = 6.0 / zoom;
+
+    final paint = Paint()
+      ..color = Colors.lightBlueAccent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 / zoom;
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: center,
+        width: result.radius * scaleX * 2,
+        height: result.radius * scaleY * 2,
+      ),
+      paint,
+    );
+
+    canvas.drawLine(
+      center - Offset(halfCross, 0),
+      center + Offset(halfCross, 0),
+      paint,
+    );
+
+    canvas.drawLine(
+      center - Offset(0, halfCross),
+      center + Offset(0, halfCross),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WhiteBallFitPainter oldDelegate) {
+    return sourceWidth != oldDelegate.sourceWidth ||
+        sourceHeight != oldDelegate.sourceHeight ||
+        result != oldDelegate.result ||
+        transformController != oldDelegate.transformController;
   }
 }

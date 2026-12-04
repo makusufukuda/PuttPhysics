@@ -139,6 +139,7 @@ class _CameraScreenState extends State<CameraScreen>
   // User-confirmed initial ball position in image coordinates.
   Offset? _confirmedBallPosition;
   BallType? _confirmedBallType;
+  double? _confirmedBallRadius;
 
   final BallTracker _ballTracker = BallTracker();
   final TrackingSession _trackingSession = TrackingSession();
@@ -415,11 +416,6 @@ class _CameraScreenState extends State<CameraScreen>
 
     debugPrint('BALL TYPE SELECTED type=${selectedBallType.name}');
 
-    if (selectedBallType == BallType.white) {
-      _showMessage('白ボールの初期設定機能は現在実装中です。');
-      return;
-    }
-
     if (_cameraController != camera ||
         !camera.value.isInitialized ||
         _isRecording) {
@@ -566,6 +562,7 @@ class _CameraScreenState extends State<CameraScreen>
         _selectedVideoName = originalName ?? video.name;
         _confirmedBallPosition = null;
         _confirmedBallType = null;
+        _confirmedBallRadius = null;
         _analysisResultMessage = null;
         _putterTrackingReport = null;
       });
@@ -678,11 +675,6 @@ class _CameraScreenState extends State<CameraScreen>
 
     debugPrint('BALL TYPE SELECTED type=${selectedBallType.name}');
 
-    if (selectedBallType == BallType.white) {
-      _showMessage('白ボールの初期設定機能は現在実装中です。');
-      return;
-    }
-
     final position = videoController.value.position;
 
     final frameIndex =
@@ -764,6 +756,17 @@ class _CameraScreenState extends State<CameraScreen>
         _showMessage('フレーム画像を読み込めませんでした。');
         return;
       }
+      if (selectedBallType == BallType.white) {
+        await _showInitialSetupDialog(
+          imageBytes,
+          actualPosition,
+          imageInfo,
+          markers,
+          ballType: selectedBallType,
+        );
+        return;
+      }
+
       _frameAnalysisCount++;
 
       final trackedBall = _ballTracker.track(
@@ -852,6 +855,7 @@ class _CameraScreenState extends State<CameraScreen>
       context: context,
       builder: (context) {
         return FramePreviewDialog(
+          ballType: ballType,
           imageBytes: imageBytes,
           position: actualPosition,
           imageWidth: imageInfo.width,
@@ -911,11 +915,22 @@ class _CameraScreenState extends State<CameraScreen>
       },
     );
 
-    if (confirmedSetup != null) {
+    if (confirmedSetup != null && mounted) {
       final confirmedMarkers = confirmedSetup.markerPositions;
-      _confirmedMarkerPositions = Map<String, Offset>.from(confirmedMarkers);
-      _confirmedBallPosition = confirmedSetup.ballPosition;
-      _confirmedBallType = ballType;
+
+      setState(() {
+        _confirmedMarkerPositions = Map<String, Offset>.from(confirmedMarkers);
+        _confirmedBallPosition = confirmedSetup.ballPosition;
+        _confirmedBallType = ballType;
+        _confirmedBallRadius = confirmedSetup.ballRadius;
+      });
+
+      if (_confirmedBallRadius != null) {
+        debugPrint(
+          'CONFIRMED WHITE BALL RADIUS '
+          'radius=${_confirmedBallRadius!.toStringAsFixed(3)}px',
+        );
+      }
 
       debugPrint('BALL TYPE CONFIRMED type=${ballType.name}');
 
@@ -1009,6 +1024,11 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _analyzeRecordedVideoFrames() async {
+    if (_confirmedBallType == BallType.white) {
+      _showMessage('白ボールの動画解析機能は現在実装中です。');
+      return;
+    }
+
     if (_isAnalyzingVideo) {
       debugPrint('AutoTracking ignored: analysis already running');
       return;
