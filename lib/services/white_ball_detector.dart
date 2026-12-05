@@ -12,6 +12,7 @@ class WhiteBallDetectionResult {
     required this.interiorWhiteRatio,
     required this.maskMicroseconds,
     required this.fitMicroseconds,
+    this.medianError,
     this.diagnosticOriginal,
     this.diagnosticMask,
     this.diagnosticFit,
@@ -22,6 +23,7 @@ class WhiteBallDetectionResult {
   final double interiorWhiteRatio;
   final int maskMicroseconds;
   final int fitMicroseconds;
+  final double? medianError;
   final img.Image? diagnosticOriginal;
   final img.Image? diagnosticMask;
   final img.Image? diagnosticFit;
@@ -56,12 +58,16 @@ class WhiteBallDetector {
     required double predictedX,
     required double predictedY,
     required double radius,
+    double maxSaturation = maximumSaturation,
     bool diagnostic = false,
   }) {
     if (!predictedX.isFinite ||
         !predictedY.isFinite ||
         !radius.isFinite ||
-        radius <= 0) {
+        radius <= 0 ||
+        !maxSaturation.isFinite ||
+        maxSaturation < 0.0 ||
+        maxSaturation > 1.0) {
       throw ArgumentError('Invalid white ball search parameters.');
     }
 
@@ -94,7 +100,7 @@ class WhiteBallDetector {
 
         final value = high / 255.0;
 
-        if (saturation <= maximumSaturation && value >= minimumValue) {
+        if (saturation <= maxSaturation && value >= minimumValue) {
           rawMask[y * roiSize + x] = 1;
         }
       }
@@ -349,6 +355,7 @@ class WhiteBallDetector {
             )
           : null,
       acceptedPoints: score.count,
+      medianError: score.error.isFinite ? score.error : null,
       interiorWhiteRatio: ratio,
       maskMicroseconds: maskWatch.elapsedMicroseconds,
       fitMicroseconds: fitWatch.elapsedMicroseconds,

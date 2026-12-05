@@ -91,6 +91,9 @@ void main() {
       expect(b.confidence, a.confidence);
       expect(roi.acceptedPoints, original.acceptedPoints);
       expect(roi.interiorWhiteRatio, original.interiorWhiteRatio);
+      expect(original.medianError, isNotNull);
+      expect(roi.medianError, isNotNull);
+      expect(roi.medianError!, closeTo(original.medianError!, 0.000001));
 
       matched++;
 
@@ -164,6 +167,9 @@ void main() {
       );
       expect(roi.acceptedPoints, original.acceptedPoints);
       expect(roi.interiorWhiteRatio, original.interiorWhiteRatio);
+      expect(original.medianError, isNotNull);
+      expect(roi.medianError, isNotNull);
+      expect(roi.medianError!, closeTo(original.medianError!, 0.000001));
 
       print('WHITE BALL ROI EDGE PASS center=$center');
     }
@@ -181,5 +187,6 @@ void main() {
     );
 
     expect(result.candidate, isNull);
+    expect(result.medianError, isNull);
   });
 }

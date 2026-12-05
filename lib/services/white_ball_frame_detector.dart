@@ -94,6 +94,7 @@ class WhiteBallFrameDetector {
               isMotionBlur: candidate.isMotionBlur,
             ),
       acceptedPoints: result.acceptedPoints,
+      medianError: result.medianError,
       interiorWhiteRatio: result.interiorWhiteRatio,
       maskMicroseconds: result.maskMicroseconds,
       fitMicroseconds: result.fitMicroseconds,
