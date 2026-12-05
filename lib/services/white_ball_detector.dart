@@ -12,6 +12,9 @@ class WhiteBallDetectionResult {
     required this.interiorWhiteRatio,
     required this.maskMicroseconds,
     required this.fitMicroseconds,
+    this.diagnosticOriginal,
+    this.diagnosticMask,
+    this.diagnosticFit,
   });
 
   final BallCandidate? candidate;
@@ -19,6 +22,9 @@ class WhiteBallDetectionResult {
   final double interiorWhiteRatio;
   final int maskMicroseconds;
   final int fitMicroseconds;
+  final img.Image? diagnosticOriginal;
+  final img.Image? diagnosticMask;
+  final img.Image? diagnosticFit;
 
   bool get isValid => candidate != null;
 }
@@ -50,6 +56,7 @@ class WhiteBallDetector {
     required double predictedX,
     required double predictedY,
     required double radius,
+    bool diagnostic = false,
   }) {
     if (!predictedX.isFinite ||
         !predictedY.isFinite ||
@@ -253,6 +260,85 @@ class WhiteBallDetector {
 
     fitWatch.stop();
 
+    img.Image? diagnosticOriginal;
+    img.Image? diagnosticMask;
+    img.Image? diagnosticFit;
+
+    if (diagnostic) {
+      final original = img.Image(width: roiSize, height: roiSize);
+      final maskImage = img.Image(width: roiSize, height: roiSize);
+
+      for (var y = 0; y < roiSize; y++) {
+        for (var x = 0; x < roiSize; x++) {
+          final gx = ox + x;
+          final gy = oy + y;
+
+          if (gx >= 0 && gy >= 0 && gx < image.width && gy < image.height) {
+            original.setPixel(x, y, image.getPixel(gx, gy));
+          }
+
+          final v = mask[y * roiSize + x] != 0 ? 255 : 0;
+          maskImage.setPixelRgb(x, y, v, v, v);
+        }
+      }
+
+      final fit = img.Image.from(original);
+
+      void dot(int x, int y, int r, int g, int b) {
+        if (x >= 0 && y >= 0 && x < roiSize && y < roiSize) {
+          fit.setPixelRgb(x, y, r, g, b);
+        }
+      }
+
+      // Yellow: all extracted boundary points.
+      for (final point in points) {
+        dot(point.x, point.y, 255, 220, 0);
+      }
+
+      // Green: points accepted by the final evaluation.
+      if (ratio >= minimumWhiteRatio) {
+        for (final point in points) {
+          if (point.x < cx || point.y > cy) continue;
+
+          final dx = point.x - cx;
+          final dy = point.y - cy;
+          final error = (math.sqrt(dx * dx + dy * dy) - radius).abs();
+
+          if (error <= radialTolerance) {
+            dot(point.x, point.y, 0, 255, 0);
+          }
+        }
+      }
+
+      // Red: fitted circle.
+      for (var degree = 0; degree < 360; degree++) {
+        final angle = degree * math.pi / 180.0;
+        dot(
+          _round(cx + radius * math.cos(angle)),
+          _round(cy + radius * math.sin(angle)),
+          255,
+          0,
+          0,
+        );
+      }
+
+      // Cyan: predicted center.
+      for (var d = -5; d <= 5; d++) {
+        dot(_round(rx) + d, _round(ry), 0, 220, 255);
+        dot(_round(rx), _round(ry) + d, 0, 220, 255);
+      }
+
+      // Red: fitted center.
+      for (var d = -5; d <= 5; d++) {
+        dot(_round(cx) + d, _round(cy), 255, 0, 0);
+        dot(_round(cx), _round(cy) + d, 255, 0, 0);
+      }
+
+      diagnosticOriginal = original;
+      diagnosticMask = maskImage;
+      diagnosticFit = fit;
+    }
+
     return WhiteBallDetectionResult(
       candidate: valid
           ? BallCandidate(
@@ -266,6 +352,9 @@ class WhiteBallDetector {
       interiorWhiteRatio: ratio,
       maskMicroseconds: maskWatch.elapsedMicroseconds,
       fitMicroseconds: fitWatch.elapsedMicroseconds,
+      diagnosticOriginal: diagnosticOriginal,
+      diagnosticMask: diagnosticMask,
+      diagnosticFit: diagnosticFit,
     );
   }
 }

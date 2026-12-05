@@ -18,6 +18,8 @@ import '../models/tracking_session.dart';
 import '../models/marker_calibration_result.dart';
 import '../models/marker_candidate.dart';
 import '../services/ball_tracker.dart';
+import '../services/white_ball_frame_detector.dart';
+import '../models/ball_candidate.dart';
 import '../services/blue_marker_diagnostic.dart';
 import '../services/green_marker_diagnostic.dart';
 import '../services/pink_marker_diagnostic.dart';
@@ -1024,8 +1026,14 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _analyzeRecordedVideoFrames() async {
-    if (_confirmedBallType == BallType.white) {
-      _showMessage('白ボールの動画解析機能は現在実装中です。');
+    final isWhiteBall = _confirmedBallType == BallType.white;
+    final whiteBallRadius = _confirmedBallRadius;
+
+    if (isWhiteBall &&
+        (whiteBallRadius == null ||
+            !whiteBallRadius.isFinite ||
+            whiteBallRadius <= 0)) {
+      _showMessage('白ボールの初期設定を完了してください。');
       return;
     }
 
@@ -1089,6 +1097,11 @@ class _CameraScreenState extends State<CameraScreen>
       var imageDecodeMicroseconds = 0;
       var putterBufferMicroseconds = 0;
 
+      const saveWhiteBallFullFrames = bool.fromEnvironment(
+        'SAVE_WHITE_BALL_FULL_FRAMES',
+        defaultValue: false,
+      );
+
       await for (final frame in FrameExtractor.extractFrames(
         videoPath: videoPath,
         duration: duration,
@@ -1097,6 +1110,57 @@ class _CameraScreenState extends State<CameraScreen>
         final videoFrameIndex = frame.frameIndex;
         if (videoFrameIndex == null) {
           throw StateError('Native video frame index is missing.');
+        }
+
+        if (saveWhiteBallFullFrames &&
+            isWhiteBall &&
+            videoFrameIndex >= 720 &&
+            videoFrameIndex <= 740) {
+          final fullFrameStopwatch = Stopwatch()..start();
+
+          final fullImage = FrameExtractor.decodeFrameRoi(
+            frame,
+            minX: 0,
+            minY: 0,
+            maxX: frame.width!,
+            maxY: frame.height!,
+          );
+
+          if (fullImage == null) {
+            throw StateError('Full frame diagnostic decode failed.');
+          }
+
+          final directory = Directory(
+            '${Directory.systemTemp.parent.path}/Documents',
+          );
+          await directory.create(recursive: true);
+
+          final frameNumber = videoFrameIndex.toString().padLeft(4, '0');
+
+          final path =
+              '${directory.path}/white_ball_full_frame'
+              '$frameNumber.png';
+
+          await File(path).writeAsBytes(img.encodePng(fullImage));
+
+          fullFrameStopwatch.stop();
+
+          debugPrint(
+            'WHITE BALL FULL FRAME '
+            'frame=$videoFrameIndex '
+            'ptsUs=${frame.position.inMicroseconds} '
+            'size=${fullImage.width}x${fullImage.height} '
+            'elapsedMs=${fullFrameStopwatch.elapsedMicroseconds / 1000.0} '
+            'path=$path',
+          );
+        }
+
+        // After tracking ends, collect diagnostic images only.
+        if (_ballTracker.trackingEnded) {
+          if (videoFrameIndex >= 740) {
+            break;
+          }
+          continue;
         }
 
         // FRAME389 HSV DIAGNOSTIC: read selected BGRA pixels only.
@@ -1287,7 +1351,9 @@ class _CameraScreenState extends State<CameraScreen>
         final roiX2 = roiMaxX.ceil().clamp(0, frameWidth);
         final roiY2 = roiMaxY.ceil().clamp(0, frameHeight);
 
-        final imageInfo = decodedImage != null
+        final imageInfo = isWhiteBall
+            ? null
+            : decodedImage != null
             ? ImageInspector.inspectDecoded(
                 decodedImage,
                 debugFrameIndex: (DebugLog.verbose || videoFrameIndex == 389)
@@ -1308,12 +1374,76 @@ class _CameraScreenState extends State<CameraScreen>
                 maxX: roiX2,
                 maxY: roiY2,
               );
+        final whiteBallResult = isWhiteBall
+            ? WhiteBallFrameDetector.detect(
+                frame: frame,
+                predictedX: predictedBall?.x ?? roiBaseX,
+                predictedY: predictedBall?.y ?? roiBaseY,
+                radius: whiteBallRadius!,
+                diagnostic: videoFrameIndex >= 423 && videoFrameIndex <= 426,
+              )
+            : null;
+
         imageInspectStopwatch.stop();
         imageInspectMicroseconds += imageInspectStopwatch.elapsedMicroseconds;
 
-        if (imageInfo == null) {
+        if (!isWhiteBall && imageInfo == null) {
           throw StateError(
             'Ball ROI inspection failed at frame $videoFrameIndex.',
+          );
+        }
+
+        if (isWhiteBall &&
+            videoFrameIndex >= 423 &&
+            videoFrameIndex <= 426 &&
+            whiteBallResult != null) {
+          final directory = Directory(
+            '${Directory.systemTemp.parent.path}/Documents',
+          );
+          await directory.create(recursive: true);
+
+          final images = <String, img.Image?>{
+            'original': whiteBallResult.diagnosticOriginal,
+            'mask': whiteBallResult.diagnosticMask,
+            'fit': whiteBallResult.diagnosticFit,
+          };
+
+          for (final entry in images.entries) {
+            final image = entry.value;
+            if (image == null) continue;
+
+            final path =
+                '${directory.path}/white_ball_frame'
+                '${videoFrameIndex}_${entry.key}.png';
+
+            await File(path).writeAsBytes(img.encodePng(image));
+
+            debugPrint(
+              'WHITE BALL FIT IMAGE '
+              'frame=$videoFrameIndex '
+              'type=${entry.key} '
+              'path=$path',
+            );
+          }
+        }
+
+        final detectedCandidates = isWhiteBall
+            ? <BallCandidate>[?whiteBallResult?.candidate]
+            : imageInfo!.ballCandidates;
+
+        if (isWhiteBall &&
+            (DebugLog.verbose ||
+                _frameAnalysisCount == 0 ||
+                whiteBallResult?.candidate == null)) {
+          DebugLog.print(
+            'WHITE BALL VIDEO DETECT '
+            'frame=$videoFrameIndex '
+            'ptsUs=${frame.position.inMicroseconds} '
+            'x=${whiteBallResult?.candidate?.centerX} '
+            'y=${whiteBallResult?.candidate?.centerY} '
+            'radius=$whiteBallRadius '
+            'points=${whiteBallResult?.acceptedPoints} '
+            'whiteRatio=${whiteBallResult?.interiorWhiteRatio}',
           );
         }
 
@@ -1433,11 +1563,11 @@ class _CameraScreenState extends State<CameraScreen>
           DebugLog.print(
             'INITIAL CANDIDATES '
             'frame=$_frameAnalysisCount '
-            'count=${imageInfo.ballCandidates.length}',
+            'count=${detectedCandidates.length}',
           );
 
-          for (var i = 0; i < imageInfo.ballCandidates.length; i++) {
-            final candidate = imageInfo.ballCandidates[i];
+          for (var i = 0; i < detectedCandidates.length; i++) {
+            final candidate = detectedCandidates[i];
 
             DebugLog.print(
               'INITIAL CANDIDATE '
@@ -1466,13 +1596,13 @@ class _CameraScreenState extends State<CameraScreen>
             _confirmedBallPosition == null;
 
         final ballCandidates = initialSearch
-            ? imageInfo.ballCandidates.where((candidate) {
+            ? detectedCandidates.where((candidate) {
                 return InitialBallSearchRegion.contains(
                   markers: savedMarkers,
                   point: Offset(candidate.centerX, candidate.centerY),
                 );
               }).toList()
-            : imageInfo.ballCandidates;
+            : detectedCandidates;
 
         final movementStartedBeforeTrack = _ballTracker.movementStarted;
         final trackingEndedBeforeTrack = _ballTracker.trackingEnded;
@@ -1484,6 +1614,41 @@ class _CameraScreenState extends State<CameraScreen>
           initialPositionX: _confirmedBallPosition?.dx,
           initialPositionY: _confirmedBallPosition?.dy,
         );
+
+        if (isWhiteBall) {
+          final previousBall = _trackingSession.length > 0
+              ? _trackingSession.balls.last
+              : null;
+
+          final detected = whiteBallResult?.candidate;
+
+          final dx = trackedBall != null && previousBall != null
+              ? trackedBall.centerX - previousBall.centerX
+              : null;
+
+          final dy = trackedBall != null && previousBall != null
+              ? trackedBall.centerY - previousBall.centerY
+              : null;
+
+          debugPrint(
+            'WHITE BALL MOTION DIAGNOSTIC '
+            'frame=$videoFrameIndex '
+            'ptsUs=${frame.position.inMicroseconds} '
+            'detectedX=${detected?.centerX.toStringAsFixed(3)} '
+            'detectedY=${detected?.centerY.toStringAsFixed(3)} '
+            'x=${trackedBall?.centerX.toStringAsFixed(3)} '
+            'y=${trackedBall?.centerY.toStringAsFixed(3)} '
+            'previousFrame=${previousBall?.frameIndex} '
+            'dx=${dx?.toStringAsFixed(3)} '
+            'dy=${dy?.toStringAsFixed(3)} '
+            'initialX=${_confirmedBallPosition?.dx} '
+            'initialY=${_confirmedBallPosition?.dy} '
+            'points=${whiteBallResult?.acceptedPoints} '
+            'whiteRatio=${whiteBallResult?.interiorWhiteRatio} '
+            'movementStarted=${_ballTracker.movementStarted} '
+            'missed=${_ballTracker.missedFrameCount}',
+          );
+        }
 
         if ((videoFrameIndex >= 245 && videoFrameIndex <= 255) ||
             (videoFrameIndex >= 370 && videoFrameIndex <= 394)) {
@@ -1517,6 +1682,9 @@ class _CameraScreenState extends State<CameraScreen>
             'ptsUs=${frame.position.inMicroseconds} '
             'missedFrames=${_ballTracker.missedFrameCount}',
           );
+          if (saveWhiteBallFullFrames && isWhiteBall && videoFrameIndex < 740) {
+            continue;
+          }
           break;
         }
 
@@ -1654,15 +1822,15 @@ class _CameraScreenState extends State<CameraScreen>
         }
 
         if (trackedBall == null) {
-          final largestBlob = imageInfo.largestBlob;
+          final largestBlob = imageInfo?.largestBlob;
 
           DebugLog.print(
             'AutoTrackMiss '
             'frame=$_frameAnalysisCount '
             'time=${frame.position.inMilliseconds}ms '
-            'candidates=${imageInfo.ballCandidates.length} '
-            'targetPixels=${imageInfo.targetColorPixels} '
-            'blobs=${imageInfo.blobCount} '
+            'candidates=${detectedCandidates.length} '
+            'targetPixels=${imageInfo?.targetColorPixels ?? 0} '
+            'blobs=${imageInfo?.blobCount ?? 0} '
             'largestPixels=${largestBlob?.pixelCount ?? 0} '
             'largestWidth=${largestBlob?.width ?? 0} '
             'largestHeight=${largestBlob?.height ?? 0} '
