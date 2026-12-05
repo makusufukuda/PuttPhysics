@@ -19,6 +19,8 @@ import '../models/marker_calibration_result.dart';
 import '../models/marker_candidate.dart';
 import '../services/ball_tracker.dart';
 import '../services/white_ball_frame_detector.dart';
+import '../services/white_ball_buffer_analyzer.dart';
+import '../services/white_ball_saturation_selector.dart';
 import '../models/ball_candidate.dart';
 import '../services/blue_marker_diagnostic.dart';
 import '../services/green_marker_diagnostic.dart';
@@ -1078,10 +1080,16 @@ class _CameraScreenState extends State<CameraScreen>
     if (mounted) {
       setState(() {
         _isAnalyzingVideo = true;
+        _analysisResultMessage = null;
+        _putterTrackingReport = null;
       });
     } else {
       _isAnalyzingVideo = true;
+      _analysisResultMessage = null;
+      _putterTrackingReport = null;
     }
+
+    debugPrint('VIDEO ANALYSIS REPORT RESET');
 
     try {
       _ballTracker.reset();
@@ -1689,6 +1697,112 @@ class _CameraScreenState extends State<CameraScreen>
         }
 
         if (!movementStartedBeforeTrack && _ballTracker.movementStarted) {
+          WhiteBallSaturationSelection? whiteBallSelection;
+
+          if (isWhiteBall && whiteBallRadius != null) {
+            final localAnalysisStopwatch = Stopwatch()..start();
+
+            debugPrint(
+              'WHITE BALL LOCAL ANALYSIS START '
+              'triggerFrame=$videoFrameIndex '
+              'storedFrames=${putterFrameBuffer.length} '
+              'radius=${whiteBallRadius.toStringAsFixed(3)}',
+            );
+
+            final normalAnalysis = WhiteBallBufferAnalyzer.analyze(
+              buffer: putterFrameBuffer,
+              history: _trackingSession.balls,
+              radius: whiteBallRadius,
+              maxSaturation: 0.40,
+            );
+
+            final lowAnalysis = WhiteBallBufferAnalyzer.analyze(
+              buffer: putterFrameBuffer,
+              history: _trackingSession.balls,
+              radius: whiteBallRadius,
+              maxSaturation: 0.25,
+            );
+
+            for (final analysis in [normalAnalysis, lowAnalysis]) {
+              debugPrint(
+                'WHITE BALL LOCAL ANALYSIS '
+                'saturation=${analysis.saturation.toStringAsFixed(2)} '
+                'complete=${analysis.isComplete} '
+                'samples=${analysis.samples.length} '
+                'failure=${analysis.failureReason ?? "none"}',
+              );
+
+              for (final sample in analysis.samples) {
+                debugPrint(
+                  'WHITE BALL LOCAL SAMPLE '
+                  'saturation=${analysis.saturation.toStringAsFixed(2)} '
+                  'frame=${sample.frameIndex} '
+                  'ptsUs=${sample.timestamp.inMicroseconds} '
+                  'valid=${sample.isValid} '
+                  'x=${sample.centerX?.toStringAsFixed(3)} '
+                  'y=${sample.centerY?.toStringAsFixed(3)} '
+                  'distance=${sample.distancePixels?.toStringAsFixed(3)} '
+                  'speed=${sample.speedPixelsPerSecond?.toStringAsFixed(3)} '
+                  'points=${sample.acceptedPoints} '
+                  'whiteRatio=${sample.interiorWhiteRatio.toStringAsFixed(3)} '
+                  'medianError=${sample.medianError?.toStringAsFixed(3)} '
+                  'failure=${sample.failureReason ?? "none"}',
+                );
+              }
+            }
+
+            whiteBallSelection = WhiteBallSaturationSelector.analyze(
+              normal: normalAnalysis,
+              low: lowAnalysis,
+            );
+
+            for (final evaluation in [
+              whiteBallSelection.normal,
+              whiteBallSelection.low,
+            ]) {
+              debugPrint(
+                'WHITE BALL SATURATION EVALUATION '
+                'saturation=${evaluation.saturation.toStringAsFixed(2)} '
+                'reliable=${evaluation.reliable} '
+                'onset=${evaluation.onset} '
+                'staticMax=${evaluation.staticMax?.toStringAsFixed(3)} '
+                'speedVariation=${evaluation.speedVariation?.toStringAsFixed(3)} '
+                'directionMax=${evaluation.directionMax?.toStringAsFixed(3)}',
+              );
+            }
+
+            debugPrint(
+              'WHITE BALL COMMON SPEED VARIATION '
+              'frames=${whiteBallSelection.common.frames} '
+              'normal=${whiteBallSelection.common.normalVariation?.toStringAsFixed(3)} '
+              'low=${whiteBallSelection.common.lowVariation?.toStringAsFixed(3)}',
+            );
+
+            debugPrint(
+              'WHITE BALL SATURATION SELECTION '
+              'triggerFrame=$videoFrameIndex '
+              'confirmed=${whiteBallSelection.isConfirmed} '
+              'selected=${whiteBallSelection.selectedSaturation} '
+              'reason=${whiteBallSelection.reason}',
+            );
+
+            debugPrint(
+              'WHITE BALL SELECTED FRAMES '
+              'originalOnset=${_ballTracker.movementStartFrame} '
+              'selectedOnset=${whiteBallSelection.movementStartFrame} '
+              'lastStationary=${whiteBallSelection.lastStationaryFrame} '
+              'putterPrevious=${whiteBallSelection.putterPreviousFrame} '
+              'putterCurrent=${whiteBallSelection.putterCurrentFrame}',
+            );
+
+            localAnalysisStopwatch.stop();
+
+            debugPrint(
+              'WHITE BALL LOCAL ANALYSIS TIMING '
+              'elapsedMs=${localAnalysisStopwatch.elapsedMilliseconds}',
+            );
+          }
+
           final bufferedDetections = PutterBufferAnalyzer.analyze(
             putterFrameBuffer,
           );
@@ -1728,13 +1842,52 @@ class _CameraScreenState extends State<CameraScreen>
             );
           }
 
-          final movementStartFrame =
+          final originalMovementStartFrame =
               _ballTracker.movementStartFrame ?? videoFrameIndex;
 
-          final preMovementSpeed = PutterBufferAnalyzer.lastPreMovementSpeed(
-            session: bufferedSession,
-            movementStartFrame: movementStartFrame,
-          );
+          final movementStartFrame = isWhiteBall
+              ? whiteBallSelection?.movementStartFrame
+              : originalMovementStartFrame;
+
+          final selectedPreviousFrame = whiteBallSelection?.putterPreviousFrame;
+
+          final selectedCurrentFrame = whiteBallSelection?.putterCurrentFrame;
+
+          final preMovementSpeed = isWhiteBall
+              ? (whiteBallSelection?.isConfirmed == true &&
+                        selectedPreviousFrame != null &&
+                        selectedCurrentFrame != null
+                    ? PutterBufferAnalyzer.exactFrameSpeed(
+                        session: bufferedSession,
+                        previousFrame: selectedPreviousFrame,
+                        currentFrame: selectedCurrentFrame,
+                      )
+                    : null)
+              : PutterBufferAnalyzer.lastPreMovementSpeed(
+                  session: bufferedSession,
+                  movementStartFrame: originalMovementStartFrame,
+                );
+
+          if (isWhiteBall) {
+            debugPrint(
+              'WHITE BALL PUTTER SPEED SELECTION '
+              'originalOnset=$originalMovementStartFrame '
+              'selectedOnset=$movementStartFrame '
+              'requestedPrevious=$selectedPreviousFrame '
+              'requestedCurrent=$selectedCurrentFrame '
+              'actualPrevious=${preMovementSpeed?.previousFrame} '
+              'actualCurrent=${preMovementSpeed?.currentFrame} '
+              'speed=${preMovementSpeed?.speedPixelsPerSecond.toStringAsFixed(3)} '
+              'success=${preMovementSpeed != null}',
+            );
+
+            if (preMovementSpeed == null) {
+              debugPrint(
+                'WHITE BALL PUTTER SPEED UNAVAILABLE '
+                'reason=${whiteBallSelection?.isConfirmed == true ? "Exact frame speed unavailable" : (whiteBallSelection?.reason ?? "Local analysis unavailable")}',
+              );
+            }
+          }
 
           debugPrint(
             'PUTTER BUFFER PRE-MOVEMENT SPEED '
@@ -1746,9 +1899,18 @@ class _CameraScreenState extends State<CameraScreen>
             'speed=${preMovementSpeed?.speedPixelsPerSecond.toStringAsFixed(2) ?? "N/A"}px/s',
           );
 
+          final movementStartLabel = movementStartFrame == null
+              ? '未確定'
+              : 'フレーム$movementStartFrame';
+
+          final saturationLabel = isWhiteBall
+              ? '採用彩度: ${whiteBallSelection?.selectedSaturation?.toStringAsFixed(2) ?? "未確定"}\n'
+              : '';
+
           _putterTrackingReport =
               'パター解析結果\n'
-              'ボール移動開始: フレーム$movementStartFrame\n'
+              '$saturationLabel'
+              'ボール移動開始: $movementStartLabel\n'
               '追跡成功: ${bufferedSession.length}フレーム\n'
               '推定速度: 計測できませんでした';
 
@@ -1785,21 +1947,32 @@ class _CameraScreenState extends State<CameraScreen>
                 final distanceMm = math.sqrt(dx * dx + dy * dy);
                 final speedMps = distanceMm / dt / 1000.0;
 
-                _putterTrackingReport =
-                    'パター解析結果\n'
-                    'ボール移動開始: フレーム$movementStartFrame\n'
-                    '追跡成功: ${bufferedSession.length}フレーム\n'
-                    '計測フレーム: ${previousPutter.frameIndex} → ${currentPutter.frameIndex}\n'
-                    'インパクト直前の推定速度: ${speedMps.toStringAsFixed(3)} m/s';
+                if (distanceMm.isFinite && speedMps.isFinite && dt.isFinite) {
+                  _putterTrackingReport =
+                      'パター解析結果\n'
+                      '$saturationLabel'
+                      'ボール移動開始: $movementStartLabel\n'
+                      '追跡成功: ${bufferedSession.length}フレーム\n'
+                      '計測フレーム: ${previousPutter.frameIndex} → ${currentPutter.frameIndex}\n'
+                      'インパクト直前の推定速度: ${speedMps.toStringAsFixed(3)} m/s';
 
-                debugPrint(
-                  'PUTTER BUFFER REAL SPEED '
-                  'previousFrame=${previousPutter.frameIndex} '
-                  'frame=${currentPutter.frameIndex} '
-                  'distance=${distanceMm.toStringAsFixed(3)}mm '
-                  'dt=${dt.toStringAsFixed(6)}s '
-                  'speed=${speedMps.toStringAsFixed(3)}m/s',
-                );
+                  debugPrint(
+                    'PUTTER BUFFER REAL SPEED '
+                    'previousFrame=${previousPutter.frameIndex} '
+                    'frame=${currentPutter.frameIndex} '
+                    'distance=${distanceMm.toStringAsFixed(3)}mm '
+                    'dt=${dt.toStringAsFixed(6)}s '
+                    'speed=${speedMps.toStringAsFixed(3)}m/s',
+                  );
+                } else {
+                  debugPrint(
+                    'PUTTER BUFFER REAL SPEED UNAVAILABLE '
+                    'reason=Non-finite calculation '
+                    'distance=$distanceMm '
+                    'dt=$dt '
+                    'speed=$speedMps',
+                  );
+                }
               }
             }
           }
@@ -2018,6 +2191,22 @@ class _CameraScreenState extends State<CameraScreen>
           'speed=${smoothedPeak.metrics.speedPixelsPerSecond.toStringAsFixed(2)}px/s '
           'distance=${smoothedPeak.metrics.distancePixels.toStringAsFixed(2)}px '
           'dt=${smoothedPeak.metrics.deltaTimeSeconds.toStringAsFixed(4)}s',
+        );
+      }
+
+      if (_putterTrackingReport == null) {
+        final saturationLabel = isWhiteBall ? '採用彩度: 未確定\n' : '';
+
+        _putterTrackingReport =
+            'パター解析結果\n'
+            '$saturationLabel'
+            'ボール移動開始: 未確定\n'
+            '推定速度: 計測できませんでした\n'
+            '理由: ボール移動開始を検知できませんでした';
+
+        debugPrint(
+          'PUTTER TRACKING REPORT UNAVAILABLE '
+          'reason=Movement start not detected',
         );
       }
 
