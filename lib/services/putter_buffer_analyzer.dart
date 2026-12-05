@@ -37,6 +37,26 @@ class PutterBallDistance {
 class PutterBufferAnalyzer {
   const PutterBufferAnalyzer._();
 
+  static PutterFrameSpeed? exactFrameSpeed({
+    required PutterTrackingSession session,
+    required int previousFrame,
+    required int currentFrame,
+  }) {
+    if (previousFrame < 0 || currentFrame != previousFrame + 1) {
+      return null;
+    }
+
+    for (final speed in session.allFrameSpeeds()) {
+      if (speed.previousFrame == previousFrame &&
+          speed.currentFrame == currentFrame &&
+          speed.speedPixelsPerSecond.isFinite) {
+        return speed;
+      }
+    }
+
+    return null;
+  }
+
   static PutterFrameSpeed? lastPreMovementSpeed({
     required PutterTrackingSession session,
     required int movementStartFrame,
@@ -60,9 +80,7 @@ class PutterBufferAnalyzer {
     required List<TrackedPutter> putters,
     required List<TrackedBall> balls,
   }) {
-    final ballsByFrame = {
-      for (final ball in balls) ball.frameIndex: ball,
-    };
+    final ballsByFrame = {for (final ball in balls) ball.frameIndex: ball};
 
     final results = <PutterBallDistance>[];
 
@@ -116,9 +134,7 @@ class PutterBufferAnalyzer {
     return session;
   }
 
-  static List<PutterBufferedDetection> analyze(
-    PutterFrameBuffer buffer,
-  ) {
+  static List<PutterBufferedDetection> analyze(PutterFrameBuffer buffer) {
     final results = <PutterBufferedDetection>[];
 
     for (final frame in buffer.frames) {
