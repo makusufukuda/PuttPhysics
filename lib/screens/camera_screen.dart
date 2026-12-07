@@ -32,6 +32,7 @@ import '../services/marker_detector.dart';
 import '../services/marker_calibration.dart';
 import '../services/perspective_calibration.dart';
 import '../services/real_speed_calculator.dart';
+import '../services/ball_initial_speed_calculator.dart';
 import '../models/ball_type.dart';
 import 'ball_type_dialog.dart';
 import 'frame_preview_dialog.dart';
@@ -1097,6 +1098,9 @@ class _CameraScreenState extends State<CameraScreen>
       final putterFrameBuffer = PutterFrameBuffer(capacity: 8);
       _frameAnalysisCount = 0;
       MarkerCalibrationResult? calibration;
+      int? initialSpeedMovementStartFrame;
+      double? measuredPutterSpeedMps;
+      List<BallInitialSpeedSample>? whiteInitialSpeedSamples;
 
       final duration = videoController.value.duration;
 
@@ -1849,6 +1853,32 @@ class _CameraScreenState extends State<CameraScreen>
               ? whiteBallSelection?.movementStartFrame
               : originalMovementStartFrame;
 
+          initialSpeedMovementStartFrame = movementStartFrame;
+
+          if (isWhiteBall) {
+            final selected = whiteBallSelection?.selected;
+
+            if (selected != null) {
+              whiteInitialSpeedSamples = [
+                for (final sample in selected.analysis.samples)
+                  if (sample.isValid)
+                    BallInitialSpeedSample(
+                      frameIndex: sample.frameIndex,
+                      timestamp: sample.timestamp,
+                      centerX: sample.centerX!,
+                      centerY: sample.centerY!,
+                    ),
+              ];
+            }
+          }
+
+          debugPrint(
+            'BALL INITIAL SPEED SOURCE '
+            'source=${isWhiteBall ? "white_local" : "global_tracking"} '
+            'movementStartFrame=$initialSpeedMovementStartFrame '
+            'localSamples=${whiteInitialSpeedSamples?.length ?? 0}',
+          );
+
           final selectedPreviousFrame = whiteBallSelection?.putterPreviousFrame;
 
           final selectedCurrentFrame = whiteBallSelection?.putterCurrentFrame;
@@ -1948,6 +1978,10 @@ class _CameraScreenState extends State<CameraScreen>
                 final speedMps = distanceMm / dt / 1000.0;
 
                 if (distanceMm.isFinite && speedMps.isFinite && dt.isFinite) {
+                  if (speedMps > 0) {
+                    measuredPutterSpeedMps = speedMps;
+                  }
+
                   _putterTrackingReport =
                       'パター解析結果\n'
                       '$saturationLabel'
@@ -2194,6 +2228,55 @@ class _CameraScreenState extends State<CameraScreen>
         );
       }
 
+      BallInitialSpeedResult? ballInitialSpeedResult;
+
+      final initialSpeedSamples = isWhiteBall
+          ? (whiteInitialSpeedSamples ?? const <BallInitialSpeedSample>[])
+          : [
+              for (final ball in _trackingSession.balls)
+                BallInitialSpeedSample(
+                  frameIndex: ball.frameIndex,
+                  timestamp: ball.timestamp,
+                  centerX: ball.centerX,
+                  centerY: ball.centerY,
+                ),
+            ];
+
+      if (calibration != null && initialSpeedMovementStartFrame != null) {
+        ballInitialSpeedResult = BallInitialSpeedCalculator.calculate(
+          calibration: calibration,
+          samples: initialSpeedSamples,
+          movementStartFrame: initialSpeedMovementStartFrame,
+        );
+      }
+
+      if (ballInitialSpeedResult != null) {
+        debugPrint(
+          'BALL INITIAL SPEED RESULT '
+          'source=${isWhiteBall ? "white_local" : "global_tracking"} '
+          'startFrame=${ballInitialSpeedResult.startFrame} '
+          'endFrame=${ballInitialSpeedResult.endFrame} '
+          'distance=${ballInitialSpeedResult.distanceMillimeters.toStringAsFixed(3)}mm '
+          'dt=${ballInitialSpeedResult.deltaTimeSeconds.toStringAsFixed(6)}s '
+          'speed=${ballInitialSpeedResult.speedMetersPerSecond.toStringAsFixed(3)}m/s '
+          'intervalSpeeds=${ballInitialSpeedResult.intervalSpeeds.map((v) => v.toStringAsFixed(3)).join(",")}',
+        );
+      } else {
+        final reason = calibration == null
+            ? 'Calibration unavailable'
+            : initialSpeedMovementStartFrame == null
+            ? 'Movement start unavailable'
+            : 'Required samples missing or invalid';
+
+        debugPrint(
+          'BALL INITIAL SPEED UNAVAILABLE '
+          'source=${isWhiteBall ? "white_local" : "global_tracking"} '
+          'movementStartFrame=$initialSpeedMovementStartFrame '
+          'samples=${initialSpeedSamples.length} '
+          'reason=$reason',
+        );
+      }
+
       if (_putterTrackingReport == null) {
         final saturationLabel = isWhiteBall ? '採用彩度: 未確定\n' : '';
 
@@ -2209,6 +2292,35 @@ class _CameraScreenState extends State<CameraScreen>
           'reason=Movement start not detected',
         );
       }
+
+      final smashFactor =
+          ballInitialSpeedResult != null && measuredPutterSpeedMps != null
+          ? ballInitialSpeedResult.smashFactor(measuredPutterSpeedMps)
+          : null;
+
+      final initialSpeedReport = ballInitialSpeedResult != null
+          ? '\nボール初速計測フレーム: '
+                '${ballInitialSpeedResult.startFrame} → '
+                '${ballInitialSpeedResult.endFrame}\n'
+                'ボール推定初速: '
+                '${ballInitialSpeedResult.speedMetersPerSecond.toStringAsFixed(3)} m/s'
+          : '\nボール推定初速: 計測できませんでした';
+
+      final smashFactorReport = smashFactor != null
+          ? '\nミート率: ${smashFactor.toStringAsFixed(3)}'
+          : '\nミート率: 計測できませんでした';
+
+      _putterTrackingReport =
+          '${_putterTrackingReport ?? ""}'
+          '$initialSpeedReport'
+          '$smashFactorReport';
+
+      debugPrint(
+        'SMASH FACTOR RESULT '
+        'putterSpeed=${measuredPutterSpeedMps?.toStringAsFixed(3) ?? "N/A"} '
+        'ballSpeed=${ballInitialSpeedResult?.speedMetersPerSecond.toStringAsFixed(3) ?? "N/A"} '
+        'smashFactor=${smashFactor?.toStringAsFixed(3) ?? "N/A"}',
+      );
 
       if (mounted) {
         setState(() {
