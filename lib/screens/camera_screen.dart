@@ -154,6 +154,12 @@ class _CameraScreenState extends State<CameraScreen>
   String? _errorMessage;
   String? _analysisResultMessage;
   String? _putterTrackingReport;
+
+  // Numeric results for the compact analysis summary.
+  double? _resultPutterSpeedMps;
+  double? _resultBallInitialSpeedMps;
+  double? _resultSmashFactor;
+  bool _showAnalysisDetails = false;
   bool _isRecording = false;
   bool _isAnalyzingVideo = false;
 
@@ -570,6 +576,10 @@ class _CameraScreenState extends State<CameraScreen>
         _confirmedBallRadius = null;
         _analysisResultMessage = null;
         _putterTrackingReport = null;
+        _resultPutterSpeedMps = null;
+        _resultBallInitialSpeedMps = null;
+        _resultSmashFactor = null;
+        _showAnalysisDetails = false;
       });
 
       _showMessage('元動画を読み込みました。');
@@ -1083,11 +1093,19 @@ class _CameraScreenState extends State<CameraScreen>
         _isAnalyzingVideo = true;
         _analysisResultMessage = null;
         _putterTrackingReport = null;
+        _resultPutterSpeedMps = null;
+        _resultBallInitialSpeedMps = null;
+        _resultSmashFactor = null;
+        _showAnalysisDetails = false;
       });
     } else {
       _isAnalyzingVideo = true;
       _analysisResultMessage = null;
       _putterTrackingReport = null;
+      _resultPutterSpeedMps = null;
+      _resultBallInitialSpeedMps = null;
+      _resultSmashFactor = null;
+      _showAnalysisDetails = false;
     }
 
     debugPrint('VIDEO ANALYSIS REPORT RESET');
@@ -2324,6 +2342,11 @@ class _CameraScreenState extends State<CameraScreen>
 
       if (mounted) {
         setState(() {
+          _resultPutterSpeedMps = measuredPutterSpeedMps;
+          _resultBallInitialSpeedMps =
+              ballInitialSpeedResult?.speedMetersPerSecond;
+          _resultSmashFactor = smashFactor;
+
           if (smoothedRealSpeed != null) {
             _analysisResultMessage =
                 '解析完了: ${_trackingSession.length}フレーム追跡 / '
@@ -2364,6 +2387,48 @@ class _CameraScreenState extends State<CameraScreen>
     super.dispose();
   }
 
+  Widget _buildResultMetric(String label, double? value, String unit) {
+    return Expanded(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value?.toStringAsFixed(3) ?? '—',
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+            ),
+          ),
+          Text(
+            unit.isEmpty ? ' ' : unit,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactAnalysisSummary() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Row(
+        children: [
+          _buildResultMetric('ヘッド速度', _resultPutterSpeedMps, 'm/s'),
+          _buildResultMetric('ボール初速', _resultBallInitialSpeedMps, 'm/s'),
+          _buildResultMetric('ミート率', _resultSmashFactor, ''),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -2387,22 +2452,33 @@ class _CameraScreenState extends State<CameraScreen>
         ),
         body: Column(
           children: [
-            if (_analysisResultMessage != null)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  _analysisResultMessage!,
-                  textAlign: TextAlign.center,
+            if (_analysisResultMessage != null && !_isAnalyzingVideo) ...[
+              _buildCompactAnalysisSummary(),
+              TextButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _showAnalysisDetails = !_showAnalysisDetails;
+                  });
+                },
+                icon: Icon(
+                  _showAnalysisDetails ? Icons.expand_less : Icons.expand_more,
                 ),
+                label: Text(_showAnalysisDetails ? '解析詳細を閉じる' : '解析詳細を表示'),
               ),
-            if (_putterTrackingReport != null)
-              SizedBox(
-                height: 180,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(12),
-                  child: SelectableText(_putterTrackingReport!),
+              if (_showAnalysisDetails)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                    child: SelectableText(
+                      [
+                        _analysisResultMessage!,
+                        ?_putterTrackingReport,
+                      ].join('\n\n'),
+                    ),
+                  ),
                 ),
-              ),
+            ],
             if (_videoPlayerController == null)
               ElevatedButton.icon(
                 onPressed: _captureInitialSetupImage,
