@@ -17,16 +17,33 @@ class PutterBufferedFrame {
 }
 
 class PutterFrameBuffer {
-  PutterFrameBuffer({this.capacity = 8})
-      : assert(capacity > 0);
+  PutterFrameBuffer({this.capacity = 8, this.additionalCapacity = 2})
+    : assert(capacity > 0),
+      assert(additionalCapacity >= 0);
 
   final int capacity;
+  final int additionalCapacity;
   final List<PutterBufferedFrame> _frames = [];
+
+  bool _isFrozen = false;
+  int _frozenLength = 0;
+
+  bool get isFrozen => _isFrozen;
+
+  int get additionalFrameCount =>
+      _isFrozen ? _frames.length - _frozenLength : 0;
+
+  bool get canAppend => !_isFrozen || additionalFrameCount < additionalCapacity;
+
+  void freeze() {
+    if (_isFrozen) return;
+    _isFrozen = true;
+    _frozenLength = _frames.length;
+  }
 
   int get length => _frames.length;
 
-  List<PutterBufferedFrame> get frames =>
-      List.unmodifiable(_frames);
+  List<PutterBufferedFrame> get frames => List.unmodifiable(_frames);
 
   void add({
     required img.Image image,
@@ -37,6 +54,8 @@ class PutterFrameBuffer {
     required int maxX,
     required int maxY,
   }) {
+    if (!canAppend) return;
+
     final x1 = minX.clamp(0, image.width);
     final y1 = minY.clamp(0, image.height);
     final x2 = maxX.clamp(0, image.width);
@@ -64,11 +83,10 @@ class PutterFrameBuffer {
       ),
     );
 
-    if (_frames.length > capacity) {
+    if (!_isFrozen && _frames.length > capacity) {
       _frames.removeAt(0);
     }
   }
-
 
   /// Store an already-cropped image without cropping it again.
   /// originX and originY are coordinates in the original full frame.
@@ -79,6 +97,8 @@ class PutterFrameBuffer {
     required int originX,
     required int originY,
   }) {
+    if (!canAppend) return;
+
     if (image.width <= 0 || image.height <= 0) {
       return;
     }
@@ -93,12 +113,14 @@ class PutterFrameBuffer {
       ),
     );
 
-    if (_frames.length > capacity) {
+    if (!_isFrozen && _frames.length > capacity) {
       _frames.removeAt(0);
     }
   }
 
   void clear() {
     _frames.clear();
+    _isFrozen = false;
+    _frozenLength = 0;
   }
 }
