@@ -53,6 +53,34 @@ class WhiteBallSaturationSelection {
 
   bool get isConfirmed => selected != null;
 
+  /// Whether the selected analysis contains all three
+  /// consecutive samples required for initial ball speed.
+  bool get hasRequiredInitialSpeedFrames {
+    final evaluation = selected;
+    final onset = movementStartFrame;
+
+    if (evaluation == null || onset == null) {
+      return false;
+    }
+
+    for (var index = onset; index <= onset + 2; index++) {
+      final matches = evaluation.analysis.samples
+          .where((sample) => sample.frameIndex == index)
+          .toList();
+
+      if (matches.length != 1 || !matches.single.isValid) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /// Request additional local frames when the selection
+  /// or required initial-speed samples are incomplete.
+  bool get needsAdditionalFrames =>
+      !isConfirmed || !hasRequiredInitialSpeedFrames;
+
   double? get selectedSaturation => selected?.saturation;
 
   int? get movementStartFrame => selected?.onset;

@@ -175,6 +175,8 @@ void main() {
     expect(result.lastStationaryFrame, 359);
     expect(result.putterPreviousFrame, 358);
     expect(result.putterCurrentFrame, 359);
+    expect(result.hasRequiredInitialSpeedFrames, isFalse);
+    expect(result.needsAdditionalFrames, isTrue);
 
     expect(result.reason, 'Prefer normal saturation 0.40');
   });
@@ -238,6 +240,8 @@ void main() {
     expect(result.lastStationaryFrame, 725);
     expect(result.putterPreviousFrame, 724);
     expect(result.putterCurrentFrame, 725);
+    expect(result.hasRequiredInitialSpeedFrames, isTrue);
+    expect(result.needsAdditionalFrames, isFalse);
 
     expect(result.reason, '0.25 clearly improves speed stability');
   });

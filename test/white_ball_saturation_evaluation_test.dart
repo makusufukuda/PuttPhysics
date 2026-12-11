@@ -251,4 +251,100 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  WhiteBallSaturationSelection selectAnalysis(
+    WhiteBallBufferAnalysis analysis,
+  ) {
+    return WhiteBallSaturationSelector.select(
+      WhiteBallSaturationEvaluation(
+        analysis: analysis,
+        onset: 104,
+        reliable: true,
+        speedVariation: 0.0,
+      ),
+      candidate(0.25, 20.0, reliable: false),
+      const WhiteBallCommonVariation(normalVariation: null, lowVariation: null),
+    );
+  }
+
+  test('19 Required initial speed frames are available', () {
+    final result = WhiteBallSaturationSelector.analyze(
+      normal: makeAnalysis(),
+      low: makeAnalysis(saturation: 0.25),
+    );
+
+    expect(result.isConfirmed, isTrue);
+    expect(result.movementStartFrame, 104);
+    expect(result.hasRequiredInitialSpeedFrames, isTrue);
+    expect(result.needsAdditionalFrames, isFalse);
+  });
+
+  test('20 Last required frame is missing', () {
+    final distances = [0.0, 0.5, 0.5, 0.5, 5.0, 10.0];
+
+    final result = WhiteBallSaturationSelector.analyze(
+      normal: makeAnalysis(distances: distances),
+      low: makeAnalysis(saturation: 0.25, distances: distances),
+    );
+
+    expect(result.isConfirmed, isTrue);
+    expect(result.movementStartFrame, 104);
+    expect(result.hasRequiredInitialSpeedFrames, isFalse);
+    expect(result.needsAdditionalFrames, isTrue);
+  });
+
+  test('21 One additional frame completes initial speed', () {
+    final distances = [0.0, 0.5, 0.5, 0.5, 5.0, 10.0, 10.0];
+
+    final result = WhiteBallSaturationSelector.analyze(
+      normal: makeAnalysis(distances: distances),
+      low: makeAnalysis(saturation: 0.25, distances: distances),
+    );
+
+    expect(result.isConfirmed, isTrue);
+    expect(result.movementStartFrame, 104);
+    expect(result.hasRequiredInitialSpeedFrames, isTrue);
+    expect(result.needsAdditionalFrames, isFalse);
+  });
+
+  test('22 Unconfirmed saturation requires additional frames', () {
+    final result = WhiteBallSaturationSelector.analyze(
+      normal: makeAnalysis(distances: [0.0, 2.060, 0.5, 0.5, 5.0, 10.0]),
+      low: makeAnalysis(
+        saturation: 0.25,
+        distances: [0.0, 1.800, 0.5, 0.5, 5.0, 10.0],
+      ),
+    );
+
+    expect(result.normal.reliable, isFalse);
+    expect(result.low.reliable, isTrue);
+    expect(result.low.speedVariation, isNull);
+    expect(result.isConfirmed, isFalse);
+    expect(result.reason, 'Insufficient evidence for 0.25');
+    expect(result.hasRequiredInitialSpeedFrames, isFalse);
+    expect(result.needsAdditionalFrames, isTrue);
+  });
+
+  test('23 Invalid required sample requests additional frames', () {
+    final result = selectAnalysis(makeAnalysis(invalidIndex: 5));
+
+    expect(result.isConfirmed, isTrue);
+    expect(result.hasRequiredInitialSpeedFrames, isFalse);
+    expect(result.needsAdditionalFrames, isTrue);
+  });
+
+  test('24 Duplicate required sample requests additional frames', () {
+    final analysis = makeAnalysis();
+
+    final result = selectAnalysis(
+      WhiteBallBufferAnalysis(
+        saturation: 0.40,
+        samples: [...analysis.samples, analysis.samples[5]],
+      ),
+    );
+
+    expect(result.isConfirmed, isTrue);
+    expect(result.hasRequiredInitialSpeedFrames, isFalse);
+    expect(result.needsAdditionalFrames, isTrue);
+  });
 }
