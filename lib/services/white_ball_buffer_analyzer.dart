@@ -20,6 +20,7 @@ class WhiteBallBufferedSample {
     this.interiorWhiteRatio = 0.0,
     this.medianError,
     this.failureReason,
+    this.detectionFailure,
   });
 
   final int frameIndex;
@@ -41,6 +42,7 @@ class WhiteBallBufferedSample {
   final double? medianError;
 
   final String? failureReason;
+  final WhiteBallDetectionFailure? detectionFailure;
 
   bool get isValid => centerX != null && centerY != null;
 }
@@ -207,6 +209,7 @@ class WhiteBallBufferAnalyzer {
             interiorWhiteRatio: result.interiorWhiteRatio,
             medianError: result.medianError,
             failureReason: 'White ball detection failed',
+            detectionFailure: result.failure,
           ),
         );
 

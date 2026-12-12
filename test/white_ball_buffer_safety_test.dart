@@ -4,6 +4,7 @@ import 'package:image/image.dart' as img;
 import 'package:putt_physics_v1/models/tracked_ball.dart';
 import 'package:putt_physics_v1/services/putter_frame_buffer.dart';
 import 'package:putt_physics_v1/services/white_ball_buffer_analyzer.dart';
+import 'package:putt_physics_v1/services/white_ball_detector.dart';
 
 void main() {
   const seed = TrackedBall(
@@ -141,6 +142,7 @@ void main() {
     expect(result.isComplete, isFalse);
     expect(result.samples.single.isValid, isFalse);
     expect(result.samples.single.failureReason, 'ROI outside buffered image');
+    expect(result.samples.single.detectionFailure, isNull);
     expect(result.samples.single.speedPixelsPerSecond, isNull);
   });
 
@@ -183,15 +185,53 @@ void main() {
     expect(result.samples.length, 4);
 
     expect(result.samples[0].isValid, isTrue);
+    expect(result.samples[0].detectionFailure, isNull);
     expect(result.samples[1].isValid, isFalse);
+    expect(result.samples[1].failureReason, 'White ball detection failed');
+    expect(
+      result.samples[1].detectionFailure,
+      WhiteBallDetectionFailure.insufficientWhiteRatio,
+    );
     expect(result.samples[1].speedPixelsPerSecond, isNull);
 
     expect(result.samples[2].isValid, isTrue);
+    expect(result.samples[2].detectionFailure, isNull);
     expect(result.samples[2].distancePixels, isNull);
     expect(result.samples[2].speedPixelsPerSecond, isNull);
 
     expect(result.samples[3].isValid, isTrue);
     expect(result.samples[3].speedPixelsPerSecond, isNotNull);
+  });
+
+  test('Preserves insufficient accepted points failure', () {
+    final buffer = PutterFrameBuffer();
+    final image = img.Image(width: 300, height: 300);
+
+    img.fill(image, color: img.ColorRgb8(255, 255, 255));
+
+    buffer.addCropped(
+      image: image,
+      frameIndex: 101,
+      timestamp: const Duration(microseconds: 1008333),
+      originX: 100,
+      originY: 200,
+    );
+
+    final result = analyze(buffer);
+    final sample = result.samples.single;
+
+    expect(result.isComplete, isFalse);
+    expect(sample.isValid, isFalse);
+    expect(sample.frameIndex, 101);
+    expect(sample.timestamp.inMicroseconds, 1008333);
+    expect(sample.interiorWhiteRatio, 1.0);
+    expect(sample.acceptedPoints, 0);
+    expect(sample.speedPixelsPerSecond, isNull);
+    expect(sample.failureReason, 'White ball detection failed');
+    expect(
+      sample.detectionFailure,
+      WhiteBallDetectionFailure.insufficientAcceptedPoints,
+    );
   });
 
   test('Independent analyses preserve buffer and history', () {

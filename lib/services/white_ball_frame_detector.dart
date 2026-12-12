@@ -65,6 +65,7 @@ class WhiteBallFrameDetector {
     if (roi == null) {
       return const WhiteBallDetectionResult(
         candidate: null,
+        failure: WhiteBallDetectionFailure.roiDecodeFailed,
         acceptedPoints: 0,
         interiorWhiteRatio: 0.0,
         maskMicroseconds: 0,
@@ -93,6 +94,7 @@ class WhiteBallFrameDetector {
               isCombinedRedYellow: candidate.isCombinedRedYellow,
               isMotionBlur: candidate.isMotionBlur,
             ),
+      failure: result.failure,
       acceptedPoints: result.acceptedPoints,
       medianError: result.medianError,
       interiorWhiteRatio: result.interiorWhiteRatio,

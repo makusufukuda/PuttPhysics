@@ -50,6 +50,7 @@ void main() {
     final result = detect();
 
     expect(result.candidate, isNotNull);
+    expect(result.failure, isNull);
   });
 
   test('Explicit 0.40 matches default saturation', () {
@@ -133,6 +134,29 @@ void main() {
     expect(result.candidate, isNull);
     expect(result.acceptedPoints, 0);
     expect(result.medianError, isNull);
+    expect(result.failure, WhiteBallDetectionFailure.insufficientWhiteRatio);
+  });
+
+  test('Reports insufficient accepted points', () {
+    final whiteImage = img.Image(width: 200, height: 200);
+
+    img.fill(whiteImage, color: img.ColorRgb8(255, 255, 255));
+
+    final result = WhiteBallDetector.detect(
+      image: whiteImage,
+      predictedX: 100.0,
+      predictedY: 100.0,
+      radius: 40.0,
+    );
+
+    expect(result.candidate, isNull);
+    expect(result.interiorWhiteRatio, 1.0);
+    expect(result.acceptedPoints, 0);
+    expect(result.medianError, isNull);
+    expect(
+      result.failure,
+      WhiteBallDetectionFailure.insufficientAcceptedPoints,
+    );
   });
 
   final invalidValues = <String, double>{

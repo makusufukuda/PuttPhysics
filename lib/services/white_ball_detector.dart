@@ -5,6 +5,12 @@ import 'package:image/image.dart' as img;
 
 import '../models/ball_candidate.dart';
 
+enum WhiteBallDetectionFailure {
+  insufficientWhiteRatio,
+  insufficientAcceptedPoints,
+  roiDecodeFailed,
+}
+
 class WhiteBallDetectionResult {
   const WhiteBallDetectionResult({
     required this.candidate,
@@ -13,6 +19,7 @@ class WhiteBallDetectionResult {
     required this.maskMicroseconds,
     required this.fitMicroseconds,
     this.medianError,
+    this.failure,
     this.diagnosticOriginal,
     this.diagnosticMask,
     this.diagnosticFit,
@@ -24,6 +31,7 @@ class WhiteBallDetectionResult {
   final int maskMicroseconds;
   final int fitMicroseconds;
   final double? medianError;
+  final WhiteBallDetectionFailure? failure;
   final img.Image? diagnosticOriginal;
   final img.Image? diagnosticMask;
   final img.Image? diagnosticFit;
@@ -354,6 +362,11 @@ class WhiteBallDetector {
               confidence: ratio,
             )
           : null,
+      failure: valid
+          ? null
+          : ratio < minimumWhiteRatio
+          ? WhiteBallDetectionFailure.insufficientWhiteRatio
+          : WhiteBallDetectionFailure.insufficientAcceptedPoints,
       acceptedPoints: score.count,
       medianError: score.error.isFinite ? score.error : null,
       interiorWhiteRatio: ratio,

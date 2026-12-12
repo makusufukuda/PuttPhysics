@@ -81,6 +81,8 @@ void main() {
 
       expect(original.candidate, isNotNull);
       expect(roi.candidate, isNotNull);
+      expect(original.failure, isNull);
+      expect(roi.failure, isNull);
 
       final a = original.candidate!;
       final b = roi.candidate!;
@@ -157,6 +159,8 @@ void main() {
 
       expect(original.candidate, isNotNull);
       expect(roi.candidate, isNotNull);
+      expect(original.failure, isNull);
+      expect(roi.failure, isNull);
       expect(
         roi.candidate!.centerX,
         closeTo(original.candidate!.centerX, 0.000001),
@@ -188,5 +192,43 @@ void main() {
 
     expect(result.candidate, isNull);
     expect(result.medianError, isNull);
+    expect(result.failure, WhiteBallDetectionFailure.roiDecodeFailed);
+  });
+
+  test('BGRA ROI preserves white ball failure reasons', () {
+    for (final white in [false, true]) {
+      final image = img.Image(width: 240, height: 240);
+
+      if (white) {
+        img.fill(image, color: img.ColorRgb8(255, 255, 255));
+      }
+
+      final frame = toBgraFrame(image, 0);
+
+      final original = WhiteBallDetector.detect(
+        image: image,
+        predictedX: 120.0,
+        predictedY: 120.0,
+        radius: 40.0,
+      );
+
+      final roi = WhiteBallFrameDetector.detect(
+        frame: frame,
+        predictedX: 120.0,
+        predictedY: 120.0,
+        radius: 40.0,
+      );
+
+      final expected = white
+          ? WhiteBallDetectionFailure.insufficientAcceptedPoints
+          : WhiteBallDetectionFailure.insufficientWhiteRatio;
+
+      expect(original.candidate, isNull);
+      expect(roi.candidate, isNull);
+      expect(original.failure, expected);
+      expect(roi.failure, expected);
+      expect(roi.acceptedPoints, original.acceptedPoints);
+      expect(roi.interiorWhiteRatio, original.interiorWhiteRatio);
+    }
   });
 }
