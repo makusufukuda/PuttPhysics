@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:putt_physics_v1/models/putter_candidate.dart';
 import 'package:putt_physics_v1/services/putter_buffer_analyzer.dart';
+import 'package:putt_physics_v1/services/putter_detector.dart';
+import 'package:putt_physics_v1/services/putter_tracker.dart';
 import 'package:putt_physics_v1/services/putter_frame_buffer.dart';
 import 'package:putt_physics_v1/services/frame_extractor.dart';
 
@@ -12,6 +14,192 @@ import 'package:putt_physics_v1/models/tracked_putter.dart';
 import 'package:putt_physics_v1/models/putter_tracking_session.dart';
 
 void main() {
+  group('PutterBufferAnalyzer diagnostics', () {
+    test('Preserves successful detection diagnostics', () {
+      final image = img.Image(width: 300, height: 300);
+      final pink = img.ColorRgb8(255, 0, 150);
+
+      for (final x in [100, 160]) {
+        img.fillRect(image, x1: x, y1: 150, x2: x + 19, y2: 169, color: pink);
+      }
+
+      final buffer = PutterFrameBuffer();
+
+      buffer.add(
+        image: image,
+        frameIndex: 370,
+        timestamp: const Duration(microseconds: 3083333),
+        minX: 80,
+        minY: 120,
+        maxX: 220,
+        maxY: 220,
+      );
+
+      final result = PutterBufferAnalyzer.analyze(buffer).single;
+
+      expect(result.frameIndex, 370);
+      expect(result.timestamp.inMicroseconds, 3083333);
+      expect(result.pinkPixelCount, 800);
+      expect(result.extractedBlobCount, 2);
+      expect(result.eligibleBlobCount, 2);
+      expect(result.pairCount, 1);
+      expect(result.detectionFailure, isNull);
+      expect(result.candidates.single.centerX, 139.5);
+      expect(result.candidates.single.centerY, 159.5);
+    });
+
+    test('Preserves failed detection diagnostics', () {
+      final buffer = PutterFrameBuffer();
+
+      buffer.add(
+        image: img.Image(width: 100, height: 100),
+        frameIndex: 371,
+        timestamp: const Duration(microseconds: 3091667),
+        minX: 10,
+        minY: 20,
+        maxX: 90,
+        maxY: 90,
+      );
+
+      final result = PutterBufferAnalyzer.analyze(buffer).single;
+
+      expect(result.frameIndex, 371);
+      expect(result.timestamp.inMicroseconds, 3091667);
+      expect(result.pinkPixelCount, 0);
+      expect(result.extractedBlobCount, 0);
+      expect(result.eligibleBlobCount, 0);
+      expect(result.pairCount, 0);
+      expect(result.candidates, isEmpty);
+      expect(result.detectionFailure, PutterDetectionFailure.noPinkPixels);
+    });
+
+    test('Preserves all tracking samples and valid speeds', () {
+      PutterCandidate candidate(double x) {
+        return PutterCandidate(
+          centerX: x,
+          centerY: 200,
+          width: 60,
+          height: 20,
+          blobCount: 2,
+          confidence: 0.9,
+        );
+      }
+
+      final detections = [
+        PutterBufferedDetection(
+          frameIndex: 100,
+          timestamp: const Duration(milliseconds: 1000),
+          candidates: [candidate(100)],
+        ),
+        const PutterBufferedDetection(
+          frameIndex: 101,
+          timestamp: Duration(milliseconds: 1010),
+          candidates: [],
+          pinkPixelCount: 0,
+          extractedBlobCount: 0,
+          eligibleBlobCount: 0,
+          detectionFailure: PutterDetectionFailure.noPinkPixels,
+        ),
+        PutterBufferedDetection(
+          frameIndex: 102,
+          timestamp: const Duration(milliseconds: 1020),
+          candidates: [candidate(400)],
+        ),
+        PutterBufferedDetection(
+          frameIndex: 103,
+          timestamp: const Duration(milliseconds: 1030),
+          candidates: [candidate(120)],
+        ),
+        PutterBufferedDetection(
+          frameIndex: 104,
+          timestamp: const Duration(milliseconds: 1040),
+          candidates: [candidate(130)],
+        ),
+      ];
+
+      final result = PutterBufferAnalyzer.trackDetectionsDetailed(detections);
+
+      final samples = result.samples;
+
+      expect(samples, hasLength(5));
+
+      expect(samples.map((s) => s.frameIndex).toList(), [
+        100,
+        101,
+        102,
+        103,
+        104,
+      ]);
+
+      expect(samples.map((s) => s.isDetected).toList(), [
+        true,
+        false,
+        true,
+        true,
+        true,
+      ]);
+
+      expect(samples.map((s) => s.isTracked).toList(), [
+        true,
+        false,
+        false,
+        true,
+        true,
+      ]);
+
+      expect(samples[0].tracking.failure, isNull);
+      expect(samples[0].detection.pinkPixelCount, isNull);
+
+      expect(
+        samples[1].detection.detectionFailure,
+        PutterDetectionFailure.noPinkPixels,
+      );
+
+      expect(samples[1].tracking.failure, PutterTrackingFailure.noCandidates);
+
+      expect(samples[2].detection.detectionFailure, isNull);
+
+      expect(
+        samples[2].tracking.failure,
+        PutterTrackingFailure.noCandidateWithinMovementLimit,
+      );
+
+      expect(samples[2].tracking.nearestCandidateDistancePixels, 300.0);
+
+      expect(samples[3].tracking.previousFrameIndex, 100);
+
+      expect(samples[3].tracking.nearestCandidateDistancePixels, 20.0);
+
+      expect(samples[3].tracking.failure, isNull);
+      expect(samples[4].tracking.failure, isNull);
+
+      expect(samples[4].timestamp.inMilliseconds, 1040);
+
+      expect(result.session.length, 3);
+
+      expect(result.session.putters.map((p) => p.frameIndex).toList(), [
+        100,
+        103,
+        104,
+      ]);
+
+      final speeds = result.session.allFrameSpeeds();
+
+      expect(speeds, hasLength(1));
+      expect(speeds.single.previousFrame, 103);
+      expect(speeds.single.currentFrame, 104);
+      expect(speeds.single.speedPixelsPerSecond, closeTo(1000, 0.001));
+
+      final legacy = PutterBufferAnalyzer.trackDetections(detections);
+
+      expect(legacy.length, result.session.length);
+      expect(
+        legacy.allFrameSpeeds().single.speedPixelsPerSecond,
+        speeds.single.speedPixelsPerSecond,
+      );
+    });
+  });
+
   test('移動開始フレームを除外して直前の速度を選択する', () {
     final session = PutterTrackingSession();
 
@@ -141,10 +329,7 @@ void main() {
       PutterBufferedDetection(
         frameIndex: 101,
         timestamp: const Duration(milliseconds: 1010),
-        candidates: [
-          candidate(110, 0.8),
-          candidate(300, 0.95),
-        ],
+        candidates: [candidate(110, 0.8), candidate(300, 0.95)],
       ),
       PutterBufferedDetection(
         frameIndex: 102,
@@ -172,23 +357,9 @@ void main() {
 
     final pink = img.ColorRgb8(255, 0, 150);
 
-    img.fillRect(
-      image,
-      x1: 100,
-      y1: 150,
-      x2: 119,
-      y2: 169,
-      color: pink,
-    );
+    img.fillRect(image, x1: 100, y1: 150, x2: 119, y2: 169, color: pink);
 
-    img.fillRect(
-      image,
-      x1: 160,
-      y1: 150,
-      x2: 179,
-      y2: 169,
-      color: pink,
-    );
+    img.fillRect(image, x1: 160, y1: 150, x2: 179, y2: 169, color: pink);
 
     final buffer = PutterFrameBuffer();
 
@@ -206,10 +377,7 @@ void main() {
 
     expect(results.length, 1);
     expect(results.single.frameIndex, 370);
-    expect(
-      results.single.timestamp.inMicroseconds,
-      3083333,
-    );
+    expect(results.single.timestamp.inMicroseconds, 3083333);
 
     expect(results.single.candidates, isNotEmpty);
 
@@ -251,8 +419,8 @@ void main() {
       for (var y = 150; y < 170; y++) {
         for (var x = startX; x < startX + 20; x++) {
           final offset = (y * width + x) * 4;
-          bytes[offset] = 150;     // B
-          bytes[offset + 1] = 0;   // G
+          bytes[offset] = 150; // B
+          bytes[offset + 1] = 0; // G
           bytes[offset + 2] = 255; // R
           bytes[offset + 3] = 255; // A
         }
@@ -320,7 +488,6 @@ void main() {
       expect(a.confidence, closeTo(e.confidence, 0.000001));
     }
   });
-
 
   test('BGRA ROI preserves 120fps putter tracking and speed', () {
     const width = 300;
@@ -405,10 +572,8 @@ void main() {
       }
     }
 
-    final oldSession =
-        PutterBufferAnalyzer.trackDetections(oldDetections);
-    final newSession =
-        PutterBufferAnalyzer.trackDetections(newDetections);
+    final oldSession = PutterBufferAnalyzer.trackDetections(oldDetections);
+    final newSession = PutterBufferAnalyzer.trackDetections(newDetections);
 
     expect(oldSession.length, 4);
     expect(newSession.length, oldSession.length);
@@ -456,5 +621,4 @@ void main() {
       closeTo(oldPre.speedPixelsPerSecond, 0.001),
     );
   });
-
 }

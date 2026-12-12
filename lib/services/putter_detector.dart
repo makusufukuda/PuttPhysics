@@ -9,6 +9,32 @@ import 'color_detector.dart';
 import 'color_mask.dart';
 import 'debug_log.dart';
 
+enum PutterDetectionFailure {
+  noPinkPixels,
+  noExtractedBlobs,
+  insufficientEligibleBlobs,
+  noValidPairs,
+}
+
+class PutterDetectionResult {
+  const PutterDetectionResult({
+    required this.candidates,
+    required this.pinkPixelCount,
+    required this.extractedBlobCount,
+    required this.eligibleBlobCount,
+    this.failure,
+  });
+
+  final List<PutterCandidate> candidates;
+  final int pinkPixelCount;
+  final int extractedBlobCount;
+  final int eligibleBlobCount;
+  final PutterDetectionFailure? failure;
+
+  int get pairCount => candidates.length;
+  bool get isValid => candidates.isNotEmpty;
+}
+
 class PutterDetector {
   const PutterDetector._();
 
@@ -30,7 +56,26 @@ class PutterDetector {
     int? maxX,
     int? maxY,
   }) {
+    return detectDecodedDetailed(
+      image,
+      frameIndex: frameIndex,
+      minX: minX,
+      minY: minY,
+      maxX: maxX,
+      maxY: maxY,
+    ).candidates;
+  }
+
+  static PutterDetectionResult detectDecodedDetailed(
+    img.Image image, {
+    int? frameIndex,
+    int? minX,
+    int? minY,
+    int? maxX,
+    int? maxY,
+  }) {
     final pinkMask = ColorMask(width: image.width, height: image.height);
+    var pinkPixelCount = 0;
 
     final startX = (minX ?? 0).clamp(0, image.width);
     final startY = (minY ?? 0).clamp(0, image.height);
@@ -47,18 +92,25 @@ class PutterDetector {
           blue: pixel.b.toInt(),
         );
 
-        pinkMask.setPixel(x, y, ColorDetector.isPink(hsv));
+        final isPink = ColorDetector.isPink(hsv);
+        pinkMask.setPixel(x, y, isPink);
+
+        if (isPink) {
+          pinkPixelCount++;
+        }
       }
     }
 
-    final blobs = BlobAnalyzer.extractBlobs(
+    final extractedBlobs = BlobAnalyzer.extractBlobs(
       pinkMask,
       minimumPixelCount: 100,
       minX: startX,
       minY: startY,
       maxX: endX,
       maxY: endY,
-    ).where(_looksLikePutterBlob).toList();
+    );
+
+    final blobs = extractedBlobs.where(_looksLikePutterBlob).toList();
 
     final candidates = <PutterCandidate>[];
 
@@ -96,7 +148,27 @@ class PutterDetector {
       }
     }
 
-    return candidates;
+    PutterDetectionFailure? failure;
+
+    if (candidates.isEmpty) {
+      if (pinkPixelCount == 0) {
+        failure = PutterDetectionFailure.noPinkPixels;
+      } else if (extractedBlobs.isEmpty) {
+        failure = PutterDetectionFailure.noExtractedBlobs;
+      } else if (blobs.length < 2) {
+        failure = PutterDetectionFailure.insufficientEligibleBlobs;
+      } else {
+        failure = PutterDetectionFailure.noValidPairs;
+      }
+    }
+
+    return PutterDetectionResult(
+      candidates: candidates,
+      pinkPixelCount: pinkPixelCount,
+      extractedBlobCount: extractedBlobs.length,
+      eligibleBlobCount: blobs.length,
+      failure: failure,
+    );
   }
 
   static bool _looksLikePutterBlob(Blob blob) {
